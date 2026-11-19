@@ -39,3 +39,13 @@ if GEMINI_API_KEY.strip().lower() in ("", "none"):
     GEMINI_API_KEY = ""
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 HEALTHCHECK_URL = os.getenv("HEALTHCHECK_URL", "")  # 留空 = 不发心跳
+
+# ---- 评论旧价提取 ----
+COMMENT_LOOKUPS_PER_RUN = int(os.getenv("COMMENT_LOOKUPS_PER_RUN", "6"))  # 0 = 关闭
+JINA_API_KEY = os.getenv("JINA_API_KEY", "")  # 可选；不填也能用（每分钟 20 次）
+
+# ---- 备用读取通道 ----
+# 直连 Dealabs 失败时，改由 Cloudflare Worker 中转读取 RSS。
+# WORKER_URL 形如 https://dealradar-bot.<子域名>.workers.dev，留空 = 不启用。
+WORKER_URL = os.getenv("WORKER_URL", "").rstrip("/")
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")

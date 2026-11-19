@@ -27,6 +27,12 @@ def env(monkeypatch):
     sent = []
     monkeypatch.setattr(main, "send_telegram", lambda text: sent.append(text))
     monkeypatch.setattr(main, "gemini_comments", lambda items: {"0": "测试点评"})
+
+    def fake_lookup(cands):
+        for c in cands:
+            if "Apple Watch" in c["title"]:
+                c["mentions"] = [{"price": 299.0, "snippet": "Il était à 299€ au Black Friday"}]
+    monkeypatch.setattr(main, "comment_lookup", fake_lookup)
     monkeypatch.setattr(main, "ping_healthcheck", lambda *a, **k: None)
     return main, sent
 
@@ -39,6 +45,9 @@ def test_full_run_pushes_once(env):
     assert "Samsung G31H" in msg and "iPhone 17 Pro" in msg and "Apple Watch" in msg
     assert "Coque" not in msg and "SONOFF" not in msg and "Station" not in msg
     assert "测试点评" in msg and "数据不足" in msg
+    # 第 0 条（热度最高）有 Gemini 点评；Apple Watch 没有点评，显示评论里提取的旧价
+    assert "评论称曾低至 299 €" in msg
+    assert "评论：评论提到过 299 €，其中 299 € 低于现价" in msg
 
     # 同样的数据再跑一次：不能重复推送
     assert main.run(force=True) == 0

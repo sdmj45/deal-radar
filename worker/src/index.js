@@ -4,6 +4,7 @@
 import { neon } from "@neondatabase/serverless";
 import {
   HELP,
+  dealabsFeedUrl,
   escapeHtml,
   formatSearch,
   parseAdd,
@@ -34,6 +35,23 @@ export default {
         return new Response("forbidden", { status: 403 });
       }
       return Response.json(await setup(env, `${url.origin}/telegram`));
+    }
+
+    // 备用通道：GitHub 直连 Dealabs 失败时，由每日任务改从这里读取 RSS
+    if (request.method === "GET" && url.pathname.startsWith("/rss/")) {
+      if (url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
+        return new Response("forbidden", { status: 403 });
+      }
+      const target = dealabsFeedUrl(url.pathname);
+      if (!target) return new Response("feed not allowed", { status: 400 });
+      const r = await fetch(target, {
+        headers: { "User-Agent": "DealRadar/1.0 (personal RSS reader)" },
+        cf: { cacheTtl: 600, cacheEverything: true },
+      });
+      return new Response(await r.text(), {
+        status: r.status,
+        headers: { "content-type": "application/rss+xml; charset=utf-8" },
+      });
     }
 
     return new Response("DealRadar bot is running.", { status: 200 });

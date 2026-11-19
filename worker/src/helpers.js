@@ -87,6 +87,12 @@ export function formatSearch(query, results, summary, answer) {
   return lines.join("\n\n");
 }
 
+// /rss/<feed> 中转只允许 Dealabs 的 RSS，防止被当成开放代理
+export function dealabsFeedUrl(pathname) {
+  const m = String(pathname ?? "").match(/^\/rss\/(hot|nouveaux|groupe\/[a-z0-9-]{1,60})$/);
+  return m ? `https://www.dealabs.com/rss/${m[1]}` : null;
+}
+
 export const HELP = [
   "<b>DealRadar 命令</b>",
   "/search 关键词 — 全网搜索，如 /search 麦当劳 巴黎 优惠",

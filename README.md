@@ -80,6 +80,8 @@ DealRadar 每天 7:17 和 19:17（巴黎时间）扫描 Dealabs 上的热门折�
 2. 浏览器打开：`https://dealradar-bot.<你的子域名>.workers.dev/setup?key=<你的WEBHOOK_SECRET>`
    页面里出现 `"ok":true` 就说明连接成功。
 3. 回到 Telegram，给机器人发 `/help`，应该会收到命令列表。再试试 `/search iphone 17 promo`。
+4. **建议顺手做（1 分钟）：**回到 GitHub Secrets，再加一项 `WORKER_URL`，值填 `https://dealradar-bot.<你的子域名>.workers.dev`（末尾不要加 `/`）。
+   加了之后，如果 Dealabs 拦截 GitHub 服务器，每日推送会自动改由 Cloudflare 中转读取，你不用做任何事。
 
 ### 9. 跑第一次推送（3 分钟）
 
@@ -124,6 +126,11 @@ DealRadar 每天 7:17 和 19:17（巴黎时间）扫描 Dealabs 上的热门折�
 | 数据不足 | 本库记录太少，还无法判断（头几周会很常见） |
 | 第三方卖家 / 非主流商家 | 附加提醒，购买前多看一眼评论 |
 
+**“数据不足”时会去读评论。**每次推送最多为 6 条“数据不足”的折扣读取 Dealabs 评论区，挑出网友提到的过去价格（比如“Black Friday 时 109 €”）：
+- 评论里有明显更低的价格（比现价低 3% 以上）时，判断会写成“数据不足；评论称曾低至 109 €”。
+- 有 Gemini 时，点评会结合评论内容；没有 Gemini 时，会多一行“评论：评论提到过 …”。
+- 读不到评论就跳过，不影响推送。想关闭的话，在 `daily.yml` 的 `env` 里加 `COMMENT_LOOKUPS_PER_RUN: "0"`。
+
 第三方卖家（标题带 “vendeur tiers”）默认直接排除。想要放开的话，在 `daily.yml` 的 `env` 里加一行 `EXCLUDE_THIRD_PARTY: "false"`。
 
 ---
@@ -133,7 +140,8 @@ DealRadar 每天 7:17 和 19:17（巴黎时间）扫描 Dealabs 上的热门折�
 - **漏跑**：healthchecks.io 每天等 2 次心跳，没收到就发邮件。
 - **仓库停用**：每周日自动备份数据库到 `backups/` 并提交，仓库始终保持活跃。
 - **重复推送**：按 Dealabs 帖子 ID 和推送时段去重，重跑也不会重复发。
-- **RSS 失败**：自动重试 3 次；仍失败会在 Telegram 提醒你。
+- **RSS 失败**：自动重试 3 次；配置了 `WORKER_URL` 时自动改走 Cloudflare 中转；仍失败会在 Telegram 提醒你。
+- **改代码出错**：每次推送代码，“自动测试”工作流会先跑一遍全部测试（含真实数据库），有问题会显示红叉并发邮件。
 - **Gemini 不可用**：自动降级为不带点评的推送。
 - **Tavily 额度**：剩 50 次时提醒，用完会明确告诉你，次月 1 日恢复。
 - **陌生人**：机器人只响应你的 chat ID。
@@ -141,7 +149,7 @@ DealRadar 每天 7:17 和 19:17（巴黎时间）扫描 Dealabs 上的热门折�
 ## 常见问题
 
 - **Actions 里推送任务显示 4 次运行，其中 2 次几秒就结束？** 正常。GitHub 只认 UTC 时间，为了兼顾夏令时，每天排了 4 次，程序只放行巴黎时间 7 点和 19 点那两次。
-- **一直收到“RSS 读取失败”？** 可能是 Dealabs 拦截了 GitHub 的服务器。把报错发给 Claude，换一个读取方式即可。
+- **一直收到“RSS 读取失败”？** 先确认第 8 步第 4 点的 `WORKER_URL` 已经加上。加了还失败，就把 Actions 里的报错发给 Claude。
 - **想加别的品类？** 直接在 Telegram 里 `/add`。想加新的 Dealabs 分类 RSS，在 `radar/config.py` 的 `FEEDS` 里加一行。
 - **Gemini 模型名失效？** 在 Google AI Studio 查看当前免费模型名，然后修改 `radar/config.py` 和 `worker/wrangler.toml` 里的 `GEMINI_MODEL`。
 
