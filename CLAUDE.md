@@ -6,6 +6,9 @@
 - Telegram 机器人：`worker/`（Cloudflare Worker，JS），由 `deploy-worker.yml` 部署。
 - 数据库：Neon Postgres，表结构在 `schema.sql`（必须能重复执行）。
 - 价格曲线网页：`dashboard/app.py`（Streamlit）。
+- 评论旧价提取：`radar/comments.py`，只处理“数据不足”的条目，失败必须静默跳过。
+- 备用通道：Worker 的 `/rss/<feed>?key=WEBHOOK_SECRET` 只允许中转 Dealabs RSS；Python 直连失败且配置了 `WORKER_URL` 时自动使用。
+- `.github/workflows/ci.yml` 在每次推送时运行全部测试。
 
 ## 修改规则
 - 改 Python 后运行 `pytest`。有本地 Postgres 时设置 `TEST_DATABASE_URL`，跑端到端测试。

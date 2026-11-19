@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { escapeHtml, formatSearch, normalize, parseAdd, parseCommand, parsePrice, splitMessage } from "../src/helpers.js";
+import { dealabsFeedUrl, escapeHtml, formatSearch, normalize, parseAdd, parseCommand, parsePrice, splitMessage } from "../src/helpers.js";
 
 test("parseCommand", () => {
   assert.deepEqual(parseCommand("/search iphone 17"), { cmd: "search", arg: "iphone 17" });
@@ -36,6 +36,14 @@ test("escape and format", () => {
   const out = formatSearch("q<", [{ title: "T", url: "https://e.com/?a=1&b=2" }], "摘要", null);
   assert.match(out, /q&lt;/);
   assert.match(out, /a=1&amp;b=2/);
+});
+
+test("dealabsFeedUrl only allows Dealabs RSS", () => {
+  assert.equal(dealabsFeedUrl("/rss/hot"), "https://www.dealabs.com/rss/hot");
+  assert.equal(dealabsFeedUrl("/rss/groupe/ecrans"), "https://www.dealabs.com/rss/groupe/ecrans");
+  assert.equal(dealabsFeedUrl("/rss/../admin"), null);
+  assert.equal(dealabsFeedUrl("/rss/https://evil.example"), null);
+  assert.equal(dealabsFeedUrl("/rss/groupe/x?y"), null);
 });
 
 test("splitMessage", () => {

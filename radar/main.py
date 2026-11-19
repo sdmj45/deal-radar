@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from . import config, db
+from .comments import lookup as comment_lookup
+from .comments import summarize_without_llm
 from .notify import format_deal, gemini_comments, ping_healthcheck, send_telegram
 from .parse import Deal, parse_feed
 from .rules import is_trusted, match_watch, should_push, verdict
@@ -27,18 +29,50 @@ def current_slot(now: datetime, force: bool) -> str | None:
     return f"{now:%Y-%m-%d}-{name}" if name else None
 
 
-def fetch(url: str, retries: int = 3) -> str:
+RSS_PREFIX = "https://www.dealabs.com/rss/"
+
+
+def _get_rss(url: str, retries: int, **kw) -> str:
     last = None
     for i in range(retries):
         try:
-            r = requests.get(url, headers={"User-Agent": config.USER_AGENT}, timeout=30)
+            r = requests.get(url, headers={"User-Agent": config.USER_AGENT}, timeout=30, **kw)
             if r.ok and "<rss" in r.text[:500]:
                 return r.text
             last = RuntimeError(f"HTTP {r.status_code}")
         except requests.RequestException as e:
             last = e
-        time.sleep(5 * (i + 1))
+        if i < retries - 1:
+            time.sleep(5 * (i + 1))
     raise last
+
+
+def proxy_url(url: str) -> str | None:
+    """把 Dealabs RSS 地址换成 Worker 中转地址；未配置或地址不符时返回 None。"""
+    if not (config.WORKER_URL and config.WEBHOOK_SECRET and url.startswith(RSS_PREFIX)):
+        return None
+    return f"{config.WORKER_URL}/rss/{url[len(RSS_PREFIX):]}"
+
+
+def fetch(url: str) -> str:
+    """先直连 Dealabs；失败且配置了 WORKER_URL 时，自动改走 Cloudflare Worker 中转。"""
+    try:
+        return _get_rss(url, retries=3)
+    except Exception as direct_err:  # noqa: BLE001
+        alt = proxy_url(url)
+        if not alt:
+            raise
+        log.warning("直连失败（%s），改走 Worker 中转", direct_err)
+        return _get_rss(alt, retries=2, params={"key": config.WEBHOOK_SECRET})
+
+
+def enrich_verdicts(candidates: list[dict]) -> None:
+    """“数据不足”时，若评论提到明显更低的价格（低于现价 3% 以上），写进判断。"""
+    for c in candidates:
+        price = c.get("price")
+        lows = [m["price"] for m in c.get("mentions") or [] if price and m["price"] < price * 0.97]
+        if lows and str(c["verdict"]).startswith("数据不足"):
+            c["verdict"] = c["verdict"].replace("数据不足", f"数据不足；评论称曾低至 {min(lows):g} €", 1)
 
 
 def collect() -> tuple[list[Deal], list[str]]:
@@ -103,9 +137,16 @@ def run(force: bool = False) -> int:
         candidates = candidates[: config.MAX_PUSH_PER_RUN]
 
         if candidates:
+            try:
+                comment_lookup(candidates)  # 数据不足的条目：读评论区找旧价
+            except Exception as e:  # noqa: BLE001 —— 可选环节，失败不影响推送
+                log.warning("评论旧价提取失败：%s", e)
+            enrich_verdicts(candidates)
             comments = gemini_comments(candidates)
             for i, c in enumerate(candidates):
                 c["comment"] = comments.get(str(i))
+                if not c["comment"]:
+                    c["community"] = summarize_without_llm(c.get("mentions") or [], c.get("price"))
             label = "早间" if "morning" in slot else "晚间" if "evening" in slot else "手动"
             header = f"<b>DealRadar · {label} {now:%m/%d}</b> · {len(candidates)} 条新折扣"
             send_telegram("\n\n".join([header] + [format_deal(c) for c in candidates]))

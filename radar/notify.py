@@ -72,6 +72,8 @@ def format_deal(item: dict) -> str:
     ]
     if item.get("comment"):
         lines.append(f"点评：{e(item['comment'])}")
+    elif item.get("community"):
+        lines.append(f"评论：{e(item['community'])}")
     lines.append(f'<a href="{e(item["url"], quote=True)}">查看 Dealabs</a>')
     return "\n".join(lines)
 
@@ -80,14 +82,19 @@ def gemini_comments(items: list[dict]) -> dict[str, str]:
     """一次请求为所有条目各写一句中文点评。失败返回空字典（降级为纯规则推送）。"""
     if not config.GEMINI_API_KEY or not items:
         return {}
-    payload_items = [
-        {"id": str(i), "title": it["title"], "price_eur": it.get("price"), "merchant": it.get("merchant"),
-         "heat": it.get("temperature"), "rule_verdict": it["verdict"]}
-        for i, it in enumerate(items)
-    ]
+    payload_items = []
+    for i, it in enumerate(items):
+        entry = {"id": str(i), "title": it["title"], "price_eur": it.get("price"),
+                 "merchant": it.get("merchant"), "heat": it.get("temperature"),
+                 "rule_verdict": it["verdict"]}
+        if it.get("mentions"):
+            entry["comment_snippets"] = [m["snippet"] for m in it["mentions"][:6]]
+        payload_items.append(entry)
     prompt = (
         "你是一个谨慎的购物助手。下面是法国 Dealabs 上的折扣（JSON）。"
-        "请为每一条写一句不超过 40 字的中文点评：这是什么产品、值不值得关注、需要注意什么。"
+        "请为每一条写一句不超过 50 字的中文点评：这是什么产品、值不值得关注、需要注意什么。"
+        "如果有 comment_snippets（网友评论原文，法语），请据此说明网友提到的过去价格，"
+        "以及现价是否真的划算；评论若与本商品无关就忽略。"
         "只依据给出的信息，不要编造价格或参数；不确定就说不确定。"
         "只输出 JSON 对象，格式为 {\"id\": \"点评\"}。\n\n"
         + json.dumps(payload_items, ensure_ascii=False)
@@ -109,7 +116,7 @@ def gemini_comments(items: list[dict]) -> dict[str, str]:
             return {}
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
         data = json.loads(text)
-        return {str(k): str(v)[:120] for k, v in data.items()} if isinstance(data, dict) else {}
+        return {str(k): str(v)[:150] for k, v in data.items()} if isinstance(data, dict) else {}
     except Exception as e:  # noqa: BLE001 —— 任何问题都降级，不影响推送
         log.warning("Gemini 调用失败（%s），改用纯规则推送", e)
         return {}
