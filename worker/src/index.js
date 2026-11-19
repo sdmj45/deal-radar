@@ -1,0 +1,292 @@
+// DealRadar Telegram 机器人（Cloudflare Worker）
+// 路由：POST /telegram  —— Telegram webhook
+//       GET  /setup?key=WEBHOOK_SECRET —— 一次性注册 webhook 和命令菜单
+import { neon } from "@neondatabase/serverless";
+import {
+  HELP,
+  escapeHtml,
+  formatSearch,
+  parseAdd,
+  parseCommand,
+  parsePrice,
+  splitMessage,
+} from "./helpers.js";
+
+const TAVILY_MONTHLY_LIMIT = 1000;
+const TAVILY_WARN_AT = 50;
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (request.method === "POST" && url.pathname === "/telegram") {
+      if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) {
+        return new Response("forbidden", { status: 403 });
+      }
+      const update = await request.json();
+      // 先回 200，避免 Telegram 因等待超时而重发；真正的处理放到后台
+      ctx.waitUntil(handleUpdate(update, env).catch((e) => console.error("handleUpdate", e)));
+      return new Response("ok");
+    }
+
+    if (request.method === "GET" && url.pathname === "/setup") {
+      if (url.searchParams.get("key") !== env.WEBHOOK_SECRET) {
+        return new Response("forbidden", { status: 403 });
+      }
+      return Response.json(await setup(env, `${url.origin}/telegram`));
+    }
+
+    return new Response("DealRadar bot is running.", { status: 200 });
+  },
+};
+
+// ---------- Telegram ----------
+
+async function tg(env, method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return r.json();
+}
+
+async function reply(env, chatId, text) {
+  for (const chunk of splitMessage(text)) {
+    await tg(env, "sendMessage", {
+      chat_id: chatId,
+      text: chunk,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+  }
+}
+
+async function setup(env, webhookUrl) {
+  const hook = await tg(env, "setWebhook", {
+    url: webhookUrl,
+    secret_token: env.WEBHOOK_SECRET,
+    allowed_updates: ["message"],
+    drop_pending_updates: true,
+  });
+  const cmds = await tg(env, "setMyCommands", {
+    commands: [
+      { command: "search", description: "全网搜索任意关键词" },
+      { command: "list", description: "查看关注清单" },
+      { command: "add", description: "新增关注：关键词1, 关键词2 [价格]" },
+      { command: "price", description: "设置心理价位：编号 价格" },
+      { command: "remove", description: "删除关注项：编号" },
+      { command: "status", description: "运行状态和本月额度" },
+      { command: "pause", description: "暂停每日推送" },
+      { command: "resume", description: "恢复每日推送" },
+      { command: "help", description: "使用说明" },
+    ],
+  });
+  return { webhook: hook, commands: cmds, url: webhookUrl };
+}
+
+// ---------- 主处理 ----------
+
+async function handleUpdate(update, env) {
+  const msg = update.message;
+  if (!msg || typeof msg.text !== "string") return;
+  const chatId = String(msg.chat.id);
+  const parsed = parseCommand(msg.text);
+
+  // /id 对任何人开放，用于首次配置时拿到自己的 chat ID
+  if (parsed?.cmd === "id") {
+    return reply(env, chatId, `你的 chat ID：<code>${escapeHtml(chatId)}</code>`);
+  }
+  // 白名单：只响应你本人
+  if (chatId !== String(env.TELEGRAM_CHAT_ID)) return;
+
+  const sql = neon(env.DATABASE_URL);
+  const fresh = await sql.query(
+    "INSERT INTO processed_updates (update_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING update_id",
+    [update.update_id],
+  );
+  if (fresh.length === 0) return; // Telegram 重发的同一条消息
+
+  if (!parsed) {
+    // 不带斜杠的普通文字，当作搜索
+    return search(env, sql, chatId, msg.text.trim());
+  }
+  const { cmd, arg } = parsed;
+  try {
+    switch (cmd) {
+      case "start":
+      case "help":
+        return reply(env, chatId, HELP);
+      case "search":
+        if (!arg) return reply(env, chatId, "用法：/search 关键词");
+        return search(env, sql, chatId, arg);
+      case "list":
+        return listWatches(env, sql, chatId);
+      case "add":
+        return addWatch(env, sql, chatId, arg);
+      case "remove":
+        return removeWatch(env, sql, chatId, arg);
+      case "price":
+        return setPrice(env, sql, chatId, arg);
+      case "heat":
+        return setHeat(env, sql, chatId, arg);
+      case "pause":
+      case "resume": {
+        const paused = cmd === "pause" ? "true" : "false";
+        await sql.query(
+          "INSERT INTO settings (key, value) VALUES ('paused', $1) ON CONFLICT (key) DO UPDATE SET value = $1",
+          [paused],
+        );
+        return reply(env, chatId, cmd === "pause" ? "已暂停每日推送。/resume 恢复。" : "已恢复每日推送。");
+      }
+      case "status":
+        return status(env, sql, chatId);
+      default:
+        return reply(env, chatId, "不认识这个命令。/help 查看用法。");
+    }
+  } catch (e) {
+    console.error(e);
+    return reply(env, chatId, `出错了：${escapeHtml(e.message || e)}`);
+  }
+}
+
+// ---------- 搜索 ----------
+
+async function search(env, sql, chatId, query) {
+  const [{ used }] = await sql.query(
+    "SELECT COALESCE(SUM(credits), 0)::int AS used FROM search_log WHERE created_at >= date_trunc('month', now())",
+  );
+  if (used >= TAVILY_MONTHLY_LIMIT) {
+    return reply(env, chatId, "本月 Tavily 免费额度已用完，下个月 1 日自动恢复。");
+  }
+  await tg(env, "sendChatAction", { chat_id: chatId, action: "typing" });
+
+  const r = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.TAVILY_API_KEY}` },
+    body: JSON.stringify({ query, search_depth: "basic", max_results: 5, include_answer: true }),
+  });
+  if (!r.ok) {
+    return reply(env, chatId, `搜索失败（Tavily ${r.status}），稍后再试。`);
+  }
+  const data = await r.json();
+  const results = (data.results || []).map((x) => ({ title: x.title, url: x.url, content: x.content }));
+  await sql.query("INSERT INTO search_log (query, credits) VALUES ($1, 1)", [query]);
+
+  const summary = await geminiSummary(env, query, results);
+  let text = formatSearch(query, results, summary, data.answer);
+  const left = TAVILY_MONTHLY_LIMIT - used - 1;
+  if (left <= TAVILY_WARN_AT) text += `\n\n<i>本月搜索额度剩余 ${left} 次。</i>`;
+  return reply(env, chatId, text);
+}
+
+async function geminiSummary(env, query, results) {
+  const key = (env.GEMINI_API_KEY || "").trim();
+  if (!key || key.toLowerCase() === "none" || results.length === 0) return null;
+  const prompt =
+    "根据下面的搜索结果，用中文回答用户的问题，不超过 8 行。" +
+    "重点写价格、优惠、活动时间和适用条件；用 [1] [2] 标注出处编号；" +
+    "搜索结果里没有的信息不要编造，没有就直说。\n\n" +
+    `问题：${query}\n\n搜索结果：\n` +
+    results.map((r, i) => `[${i + 1}] ${r.title}\n${(r.content || "").slice(0, 800)}`).join("\n\n");
+  try {
+    const model = env.GEMINI_MODEL || "gemini-flash-lite-latest";
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2 },
+      }),
+    });
+    if (!r.ok) return null; // 额度用完或不可用：降级为只列链接
+    const data = await r.json();
+    return data.candidates?.[0]?.content?.parts?.map((p) => p.text).join("").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- 关注清单 ----------
+
+async function listWatches(env, sql, chatId) {
+  const rows = await sql.query(
+    "SELECT id, name, keywords, max_price, min_temp, active FROM watchlist ORDER BY id",
+  );
+  if (!rows.length) return reply(env, chatId, "关注清单是空的。用 /add 添加。");
+  const lines = rows.map((w) => {
+    const price = w.max_price == null ? "价格不限" : `≤ ${Number(w.max_price)} €`;
+    const kws = w.keywords.slice(0, 6).join(", ") + (w.keywords.length > 6 ? " …" : "");
+    return `<b>#${w.id} ${escapeHtml(w.name)}</b>${w.active ? "" : "（已停用）"}\n${price} · 热度 ≥ ${w.min_temp}°\n关键词：${escapeHtml(kws)}`;
+  });
+  return reply(env, chatId, lines.join("\n\n"));
+}
+
+async function addWatch(env, sql, chatId, arg) {
+  const { keywords, maxPrice } = parseAdd(arg);
+  if (!keywords.length) {
+    return reply(
+      env,
+      chatId,
+      "用法：/add 关键词1, 关键词2 [价格]\n例：/add ecran 27 4k, moniteur 27 4k 300\n关键词请用法语或英文。",
+    );
+  }
+  const [row] = await sql.query(
+    "INSERT INTO watchlist (name, keywords, max_price) VALUES ($1, $2, $3) RETURNING id",
+    [keywords[0], keywords, maxPrice],
+  );
+  const price = maxPrice == null ? "价格不限" : `≤ ${maxPrice} €`;
+  return reply(env, chatId, `已添加 #${row.id}：${escapeHtml(keywords.join(", "))}（${price}）。下次推送生效。`);
+}
+
+async function removeWatch(env, sql, chatId, arg) {
+  const id = parseInt(arg, 10);
+  if (!id) return reply(env, chatId, "用法：/remove 编号（编号见 /list）");
+  const rows = await sql.query("DELETE FROM watchlist WHERE id = $1 RETURNING name", [id]);
+  return reply(env, chatId, rows.length ? `已删除 #${id} ${escapeHtml(rows[0].name)}。` : `没有找到 #${id}。`);
+}
+
+async function setPrice(env, sql, chatId, arg) {
+  const [idRaw, priceRaw] = arg.split(/\s+/);
+  const id = parseInt(idRaw, 10);
+  const p = parsePrice(priceRaw);
+  if (!id || p == null) return reply(env, chatId, "用法：/price 编号 价格，例：/price 1 300（none 表示不限）");
+  const value = p === "none" ? null : p;
+  const rows = await sql.query("UPDATE watchlist SET max_price = $1 WHERE id = $2 RETURNING name", [value, id]);
+  if (!rows.length) return reply(env, chatId, `没有找到 #${id}。`);
+  return reply(env, chatId, `#${id} ${escapeHtml(rows[0].name)} 的心理价位：${value == null ? "不限" : `${value} €`}。`);
+}
+
+async function setHeat(env, sql, chatId, arg) {
+  const [idRaw, heatRaw] = arg.split(/\s+/);
+  const id = parseInt(idRaw, 10);
+  const heat = parseInt(heatRaw, 10);
+  if (!id || Number.isNaN(heat)) return reply(env, chatId, "用法：/heat 编号 热度，例：/heat 2 200");
+  const rows = await sql.query("UPDATE watchlist SET min_temp = $1 WHERE id = $2 RETURNING name", [heat, id]);
+  if (!rows.length) return reply(env, chatId, `没有找到 #${id}。`);
+  return reply(env, chatId, `#${id} ${escapeHtml(rows[0].name)} 的最低热度：${heat}°。`);
+}
+
+async function status(env, sql, chatId) {
+  const [run] = await sql.query(
+    "SELECT slot, status, finished_at, fetched, pushed, error FROM runs ORDER BY started_at DESC LIMIT 1",
+  );
+  const [{ used }] = await sql.query(
+    "SELECT COALESCE(SUM(credits), 0)::int AS used FROM search_log WHERE created_at >= date_trunc('month', now())",
+  );
+  const [paused] = await sql.query("SELECT value FROM settings WHERE key = 'paused'");
+  const [{ n }] = await sql.query("SELECT count(*)::int AS n FROM watchlist WHERE active");
+  const [{ hist }] = await sql.query("SELECT count(*)::int AS hist FROM price_history");
+  const fmt = (d) =>
+    d ? new Date(d).toLocaleString("zh-CN", { timeZone: "Europe/Paris", hour12: false }) : "—";
+  const lines = [
+    "<b>DealRadar 状态</b>",
+    `每日推送：${paused?.value === "true" ? "已暂停" : "运行中"}`,
+    run
+      ? `上次运行：${escapeHtml(run.slot)} · ${run.status === "ok" ? "成功" : escapeHtml(run.status)} · ${fmt(run.finished_at)}\n抓取 ${run.fetched} 条，推送 ${run.pushed} 条${run.error ? `\n错误：${escapeHtml(run.error)}` : ""}`
+      : "上次运行：还没有记录",
+    `关注项：${n} 个 · 价格记录：${hist} 条`,
+    `本月搜索：${used} / ${TAVILY_MONTHLY_LIMIT}`,
+  ];
+  return reply(env, chatId, lines.join("\n"));
+}

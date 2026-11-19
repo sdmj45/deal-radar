@@ -1,0 +1,41 @@
+"""集中配置：密钥从环境变量读取（GitHub Secrets），其余是可调参数。"""
+import os
+
+# ---- 数据源 ----
+# 热门 RSS 带热度（标题开头的 “123°”）；分类 RSS 不带热度，主要用来积累价格历史。
+FEEDS = [
+    ("hot", "https://www.dealabs.com/rss/hot"),
+    ("ecrans", "https://www.dealabs.com/rss/groupe/ecrans"),
+    ("smartphones", "https://www.dealabs.com/rss/groupe/smartphones"),
+    ("smartwatch", "https://www.dealabs.com/rss/groupe/smartwatch"),
+]
+USER_AGENT = "DealRadar/1.0 (personal RSS reader; 2 requests per day)"
+
+# ---- 推送时段（巴黎时间）----
+TIMEZONE = "Europe/Paris"
+SLOTS = {7: "morning", 19: "evening"}  # 本地小时 -> 时段名
+MAX_PUSH_PER_RUN = 15
+
+# ---- 商家 ----
+# 主流可信商家（小写，部分匹配）。不在列表里的商家照样推送，但会标注“非主流商家”。
+TRUSTED_MERCHANTS = [
+    "amazon", "fnac", "darty", "boulanger", "ldlc", "cdiscount", "materiel.net",
+    "rue du commerce", "e.leclerc", "leclerc", "carrefour", "auchan", "apple",
+    "samsung", "google store", "xiaomi", "honor", "oneplus", "bouygues", "orange",
+    "sfr", "free", "sosh", "red by sfr", "back market", "rakuten", "top achat",
+    "grosbill", "cybertek", "electro depot", "decathlon", "garmin", "huawei",
+    "dell", "lenovo", "hp", "asus", "lg", "ubaldi", "son-video", "conforama",
+    "but", "intersport", "ebay", "boulanger.com", "coolblue",
+]
+# 标题含“vendeur tiers”（第三方卖家）时是否直接排除
+EXCLUDE_THIRD_PARTY = os.getenv("EXCLUDE_THIRD_PARTY", "true").lower() == "true"
+
+# ---- 密钥（GitHub Secrets）----
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")  # 留空或填 none = 不用 AI 点评
+if GEMINI_API_KEY.strip().lower() in ("", "none"):
+    GEMINI_API_KEY = ""
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+HEALTHCHECK_URL = os.getenv("HEALTHCHECK_URL", "")  # 留空 = 不发心跳
