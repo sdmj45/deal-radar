@@ -1,0 +1,11 @@
+name = "dealradar-bot"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+# 可选：换 Gemini 模型时改这里（以 Google AI Studio 里显示的模型名为准）
+[vars]
+GEMINI_MODEL = "gemini-flash-lite-latest"
+
+[observability]
+enabled = true

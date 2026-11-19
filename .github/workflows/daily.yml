@@ -1,0 +1,39 @@
+name: 每日折扣推送
+
+on:
+  schedule:
+    # GitHub 只认 UTC。巴黎冬令时 7:17/19:17 = UTC 6:17/18:17，夏令时 = UTC 5:17/17:17。
+    # 每天排 4 次，程序会按巴黎时间只放行 7 点和 19 点那两次（其余几秒内退出）。
+    # 选 17 分而不是整点，避开 GitHub 整点高峰造成的延迟。
+    - cron: "17 5,6,17,18 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "立即运行一次（忽略时段）"
+        type: boolean
+        default: true
+
+concurrency:
+  group: daily-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 抓取、筛选、推送
+        run: python -m radar.main
+        env:
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
