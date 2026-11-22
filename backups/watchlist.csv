@@ -1,0 +1,4 @@
+id,name,keywords,exclude,max_price,min_temp,active,created_at
+1,显示器,"{""ecran pc"",moniteur,""ecran gamer"",""ecran gaming"",""ecran incurve"",monitor}","{""station d accueil"",dock,hub,bras,support,cable,adaptateur,tv,televiseur}",,100,t,2026-11-19 19:50:59.350955+00
+2,手机,"{smartphone,iphone,""galaxy s"",""galaxy z"",""galaxy a"",pixel,xiaomi,redmi,oneplus,honor}","{coque,etui,protection,""verre trempe"",chargeur,cable,buds,ecouteurs,support,""pixel watch"",tablette,ipad}",,100,t,2026-11-19 19:50:59.350955+00
+3,手表,"{montre,smartwatch,""apple watch"",""galaxy watch"",""pixel watch"",garmin,amazfit,""huawei watch"",fitbit}","{""bracelet de remplacement"",protection,""verre trempe"",chargeur,cadran,application,support}",,100,t,2026-11-19 19:50:59.350955+00
