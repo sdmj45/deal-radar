@@ -37,7 +37,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")  # 留空或填 none = 不用 AI 点评
 if GEMINI_API_KEY.strip().lower() in ("", "none"):
     GEMINI_API_KEY = ""
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 HEALTHCHECK_URL = os.getenv("HEALTHCHECK_URL", "")  # 留空 = 不发心跳
 
 # ---- 评论旧价提取 ----
