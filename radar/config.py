@@ -13,7 +13,7 @@ USER_AGENT = "DealRadar/1.0 (personal RSS reader; 2 requests per day)"
 
 # ---- 推送时段（巴黎时间）----
 TIMEZONE = "Europe/Paris"
-SLOTS = {7: "morning", 19: "evening"}  # 本地小时 -> 时段名
+SLOTS = {h: f"{h:02d}h" for h in range(8,24) }  # 8..23 inclusive
 MAX_PUSH_PER_RUN = 15
 
 # ---- 商家 ----
