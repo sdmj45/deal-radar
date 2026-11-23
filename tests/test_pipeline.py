@@ -57,7 +57,9 @@ def test_full_run_pushes_once(env):
 def test_slot_logic():
     from radar.main import current_slot
     tz = ZoneInfo("Europe/Paris")
-    assert current_slot(datetime(2026, 11, 19, 7, 20, tzinfo=tz), False) == "2026-11-19-morning"
-    assert current_slot(datetime(2026, 11, 19, 19, 40, tzinfo=tz), False) == "2026-11-19-evening"
-    assert current_slot(datetime(2026, 11, 19, 6, 17, tzinfo=tz), False) is None
+    assert current_slot(datetime(2026, 11, 19, 7, 20, tzinfo=tz), False) is None
+    assert current_slot(datetime(2026, 11, 19, 8, 20, tzinfo=tz), False) == "2026-11-19-08h"
+    assert current_slot(datetime(2026, 11, 19, 19, 40, tzinfo=tz), False) == "2026-11-19-19h"
+    assert current_slot(datetime(2026, 11, 19, 23, 5, tzinfo=tz), False) == "2026-11-19-23h"
+    assert current_slot(datetime(2026, 11, 19, 0, 10, tzinfo=tz), False) is None
     assert current_slot(datetime(2026, 11, 19, 6, 17, tzinfo=tz), True).startswith("manual-")
