@@ -40,6 +40,12 @@ if GEMINI_API_KEY.strip().lower() in ("", "none"):
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 HEALTHCHECK_URL = os.getenv("HEALTHCHECK_URL", "")  # 留空 = 不发心跳
 
+# ---- 全网补充线索（Dealabs 之外的站点）----
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")  # 留空 = 不做每日全网扫描
+WEB_SCANS_PER_RUN = int(os.getenv("WEB_SCANS_PER_RUN", "3"))  # 每次运行最多扫几个关注项，0 = 关闭
+WEB_SCAN_INTERVAL_HOURS = int(os.getenv("WEB_SCAN_INTERVAL_HOURS", "12"))  # 同一关注项的最短扫描间隔
+WEB_SCAN_BUDGET = int(os.getenv("WEB_SCAN_BUDGET", "800"))  # 本月搜索总用量超过它就停止扫描（留给手动搜索）
+
 # ---- 评论旧价提取 ----
 COMMENT_LOOKUPS_PER_RUN = int(os.getenv("COMMENT_LOOKUPS_PER_RUN", "6"))  # 0 = 关闭
 JINA_API_KEY = os.getenv("JINA_API_KEY", "")  # 可选；不填也能用（每分钟 20 次）

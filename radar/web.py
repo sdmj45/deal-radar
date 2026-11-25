@@ -1,0 +1,269 @@
+"""全网补充线索：Dealabs 之外，用 Tavily 在法国商家和比价站里搜索，提取价格并给出评价。
+
+纯函数部分（extract_prices / evaluate / format_leads）必须和 worker/src/helpers.js 里的同名函数保持一致，
+两边共用 tests/fixtures/web_cases.json 做一致性测试。
+"""
+from __future__ import annotations
+
+import html
+import logging
+import re
+import unicodedata
+from statistics import median
+from urllib.parse import urlparse
+
+import requests
+
+from . import config, db
+
+log = logging.getLogger(__name__)
+
+# 可信的法国零售商和品牌官网；用户自己加的站点不在这里，会被标成“非主流站点”
+SHOP_SITES = [
+    "amazon.fr", "fnac.com", "darty.com", "boulanger.com", "ldlc.com", "materiel.net",
+    "grosbill.com", "cybertek.fr", "topachat.com", "cdiscount.com", "rueducommerce.fr",
+    "pccomponentes.fr", "ubaldi.com", "backmarket.fr", "rakuten.com", "carrefour.fr",
+    "auchan.fr", "e.leclerc", "electrodepot.fr", "conforama.fr", "decathlon.fr",
+    "samsung.com", "apple.com", "dell.com", "lenovo.com", "hp.com", "asus.com",
+    "garmin.com", "bouyguestelecom.fr", "sfr.fr", "orange.fr", "sosh.fr",
+]
+# 比价站、社区和科技媒体：能给线索，但要点进去确认真正的卖家
+INFO_SITES = [
+    "dealabs.com", "idealo.fr", "lesnumeriques.com", "clubic.com", "frandroid.com",
+    "phonandroid.com", "01net.com", "futura-sciences.com", "lcd-compare.com",
+    "touslesprix.com", "bonne-promo.com", "comparez-malin.fr", "montre-cardio-gps.fr",
+    "lesmobiles.com", "numerama.com", "generation-nt.com", "journaldugeek.com",
+]
+DEFAULT_SITES = SHOP_SITES + INFO_SITES
+SCAN_EXCLUDE = {"dealabs.com"}  # 每日推送已经读 Dealabs RSS，全网扫描不再重复
+
+KIND_LABEL = {
+    "shop": "可信商家",
+    "info": "比价/资讯站，需点进核实商家",
+    "other": "非主流站点，注意核实商家和保修",
+}
+MIN_PRICE = 15  # 低于这个数的多半是配件或运费
+
+# ---------- 价格提取 ----------
+
+_SEP = "   "
+_INT = rf"\d{{1,3}}(?:[{_SEP}]\d{{3}})+|\d+"
+_RE_CENTS = re.compile(r"(?<![\d.,])(\d{1,4})€(\d{2})(?!\d)")  # 64€99
+_RE_AFTER = re.compile(rf"(?<![\d.,])({_INT})(?:[.,](\d{{1,2}}))?(?!\d)\s?(?:€|eur\b|euros?\b)", re.I)
+_RE_BEFORE = re.compile(rf"(?:€|\beur\b)\s?({_INT})(?:[.,](\d{{1,2}}))?(?!\d)", re.I)
+# 价格前面出现这些词：它是旧价、折扣额、运费、分期，不是售价
+_BAD_BEFORE = re.compile(
+    r"\b(?:economi\w*|remise|reduction|bonus|odr|code|livraison|frais|port|mois|mensu\w*|"
+    r"au lieu de|pvc|conseill\w*|initial\w*|origine|ancien\w*|avant|hors|habituel\w*|catalogue)\W{0,3}$"
+)
+_BAD_AFTER = re.compile(
+    r"^\s?(?:(?:de\s)?(?:reduction|remise|offert\w*|bonus|economi\w*|moins|frais|livraison|port)\b"
+    r"|(?:/|par\s)\s?mois|(?:en|x)\s?\d)"
+)
+
+
+def _fold(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s)
+    return re.sub(r"[̀-ͯ]", "", s).lower()
+
+
+def _to_number(int_part: str, dec: str | None) -> float:
+    n = float(re.sub(r"[   ]", "", int_part))
+    if dec:
+        n += int(dec.ljust(2, "0")) / 100
+    return n
+
+
+def extract_prices(text: str) -> list[float]:
+    """按出现顺序返回文本里的“售价”（欧元），排除旧价、折扣额、运费和分期。"""
+    text = text or ""
+    found: list[tuple[int, int, float]] = []
+    masked = text
+    for m in _RE_CENTS.finditer(text):
+        found.append((m.start(), m.end(), int(m.group(1)) + int(m.group(2)) / 100))
+        masked = masked[: m.start()] + " " * (m.end() - m.start()) + masked[m.end():]
+    for rx in (_RE_AFTER, _RE_BEFORE):
+        spans = []
+        for m in rx.finditer(masked):
+            found.append((m.start(), m.end(), _to_number(m.group(1), m.group(2))))
+            spans.append((m.start(), m.end()))
+        for s, e in spans:
+            masked = masked[:s] + " " * (e - s) + masked[e:]
+    out = []
+    for start, end, value in sorted(found):
+        if not 5 <= value <= 5000:
+            continue
+        if start > 0 and text[start - 1] in "-−":
+            continue
+        if _BAD_BEFORE.search(_fold(text[max(0, start - 24): start])):
+            continue
+        if _BAD_AFTER.search(_fold(text[end: end + 24])):
+            continue
+        out.append(round(value, 2))
+    return out
+
+
+def pick_price(title: str, content: str) -> float | None:
+    """搜索摘要里常有几个价格，取最低的合理价；摘要价只是线索，下单前要点开确认。"""
+    prices = [p for p in extract_prices(f"{title} {content}") if p >= MIN_PRICE]
+    return min(prices) if prices else None
+
+
+# ---------- 站点分类与评价 ----------
+
+def host_of(url: str) -> str:
+    h = (urlparse(url or "").hostname or "").lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def site_of(host: str) -> str:
+    """把 www.boulanger.com / m.boulanger.com 归到 boulanger.com。"""
+    for d in sorted(DEFAULT_SITES, key=len, reverse=True):
+        if host == d or host.endswith("." + d):
+            return d
+    return host
+
+
+def classify(host: str) -> str:
+    site = site_of(host)
+    if site in SHOP_SITES:
+        return "shop"
+    if site in INFO_SITES:
+        return "info"
+    return "other"
+
+
+def _round_half_up(x: float) -> int:
+    return int(x + 0.5)
+
+
+def evaluate(results: list[dict], max_price: float | None = None) -> tuple[list[dict], str]:
+    """results: [{title, url, content}]。返回 (行, 摘要)。行按“有价格的从低到高、无价格的在后”排序。"""
+    rows = []
+    for r in results:
+        title = r.get("title") or ""
+        host = host_of(r.get("url") or "")
+        rows.append({
+            "title": title, "url": r.get("url") or "", "site": site_of(host), "kind": classify(host),
+            "price": pick_price(title, r.get("content") or ""), "tags": [],
+        })
+    prices = [r["price"] for r in rows if r["price"] is not None]
+    med = median(prices) if len(prices) >= 3 else None
+    for r in rows:
+        r["tags"].append(KIND_LABEL[r["kind"]])
+        p = r["price"]
+        if p is None:
+            r["tags"].append("摘要里没有价格")
+            continue
+        if max_price is not None:
+            r["tags"].append("低于预算" if p <= max_price else "超预算")
+        if med is not None:
+            if p <= med * 0.85:
+                r["tags"].append(f"比同批中位价 {_round_half_up(med)} € 低 {_round_half_up((1 - p / med) * 100)}%")
+            elif p >= med * 1.15:
+                r["tags"].append("高于同批中位价")
+    rows.sort(key=lambda r: (r["price"] is None, r["price"] or 0))
+
+    priced = [r for r in rows if r["price"] is not None]
+    if not priced:
+        return rows, "摘要里都没有价格，请点开链接核实。"
+    ok = [r for r in priced if max_price is None or r["price"] <= max_price]
+    best = next((r for r in ok if r["kind"] == "shop"), None) or (ok[0] if ok else None)
+    parts = [f"共 {len(priced)} 条带价格：最低 {priced[0]['price']:.2f} €"]
+    if med is not None:
+        parts[0] += f"，中位 {_round_half_up(med)} €"
+    if best:
+        parts.append(f"相对最划算：{best['site']} {best['price']:.2f} €（{KIND_LABEL[best['kind']]}）")
+    else:
+        parts.append("没有符合预算的结果")
+    parts.append("价格取自搜索摘要，可能是起售价或旧价，下单前以商家页面为准")
+    return rows, "。".join(parts) + "。"
+
+
+def format_leads(heading: str, rows: list[dict], summary: str, limit: int = 5) -> str:
+    e = html.escape
+    lines = [f"<b>{e(heading)}</b>"]
+    for i, r in enumerate(rows[:limit], 1):
+        price = f"{r['price']:.2f} €" if r["price"] is not None else "无价格"
+        lines.append(
+            f'{i}. <a href="{e(r["url"], quote=True)}">{e(r["title"] or r["url"])}</a>\n'
+            f"   {price} · {e(r['site'])} · {e('，'.join(r['tags']))}"
+        )
+    lines.append(f"评价：{e(summary)}")
+    return "\n".join(lines)
+
+
+# ---------- 联网：Tavily 搜索与每日扫描 ----------
+
+def tavily_search(query: str, domains: list[str] | None = None, time_range: str | None = None,
+                  max_results: int = 6) -> list[dict] | None:
+    """失败返回 None（调用方据此跳过，不记额度）。"""
+    if not config.TAVILY_API_KEY:
+        return None
+    body = {"query": query, "search_depth": "basic", "max_results": max_results}
+    if domains:
+        body["include_domains"] = domains[:300]
+    if time_range:
+        body["time_range"] = time_range
+    try:
+        r = requests.post(
+            "https://api.tavily.com/search",
+            headers={"Authorization": f"Bearer {config.TAVILY_API_KEY}"},
+            json=body, timeout=40,
+        )
+        if not r.ok:
+            log.warning("Tavily 返回 %s", r.status_code)
+            return None
+        return [{"title": x.get("title"), "url": x.get("url"), "content": x.get("content")}
+                for x in r.json().get("results", [])]
+    except requests.RequestException as e:
+        log.warning("Tavily 请求失败：%s", e)
+        return None
+
+
+def _worth_showing(row: dict, max_price: float | None, med: float | None) -> bool:
+    """有预算：价格不超预算；没预算：不高于同批中位价（同批不足 3 条时不过滤）。"""
+    if row["price"] is None:
+        return False
+    if max_price is not None:
+        return row["price"] <= max_price
+    return med is None or row["price"] <= med
+
+
+def scan(conn, watches, now_label: str = "") -> list[str]:
+    """对每个有 web_query 的关注项做一次全网搜索，返回要推送的 HTML 段落。
+
+    节流全靠数据库：同一关注项 WEB_SCAN_INTERVAL_HOURS 小时内只扫一次；本月额度超过 WEB_SCAN_BUDGET 就停，
+    给手动 /search 留余量。任何失败都只记日志，不影响 Dealabs 推送。
+    """
+    if not config.TAVILY_API_KEY or config.WEB_SCANS_PER_RUN <= 0:
+        return []
+    if db.month_search_used(conn) >= config.WEB_SCAN_BUDGET:
+        log.info("本月搜索额度已超过 %d，跳过全网扫描", config.WEB_SCAN_BUDGET)
+        return []
+    domains = [d for d in db.get_sites(conn, DEFAULT_SITES) if d not in SCAN_EXCLUDE]
+    blocks, done = [], 0
+    for w in watches:
+        if done >= config.WEB_SCANS_PER_RUN:
+            break
+        if not w.web_query:
+            continue
+        tag = f"webscan:{w.id}"
+        if db.recent_scan(conn, tag, config.WEB_SCAN_INTERVAL_HOURS):
+            continue
+        results = tavily_search(w.web_query, domains, time_range="week")
+        if results is None:
+            continue
+        done += 1
+        db.log_search(conn, tag)
+        rows, summary = evaluate(results, w.max_price)
+        prices = [r["price"] for r in rows if r["price"] is not None]
+        med = median(prices) if len(prices) >= 3 else None
+        fresh = [r for r in rows
+                 if _worth_showing(r, w.max_price, med) and not db.lead_seen(conn, r["url"])][:3]
+        if not fresh:
+            continue
+        for r in fresh:
+            db.record_lead(conn, r["url"], w.id, r["title"], r["price"])
+        blocks.append(format_leads(f"🌐 [{w.name}] 其他网站线索", fresh, summary))
+    return blocks

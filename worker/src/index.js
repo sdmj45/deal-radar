@@ -3,13 +3,21 @@
 //       GET  /setup?key=WEBHOOK_SECRET —— 一次性注册 webhook 和命令菜单
 import { neon } from "@neondatabase/serverless";
 import {
+  DEFAULT_SITES,
   HELP,
   dealabsFeedUrl,
   escapeHtml,
+  evaluateResults,
+  formatLeads,
   formatSearch,
+  hasCjk,
+  normalize,
+  normalizeDomain,
   parseAdd,
   parseCommand,
   parsePrice,
+  splitBudget,
+  splitKeywords,
   splitMessage,
 } from "./helpers.js";
 
@@ -89,6 +97,8 @@ async function setup(env, webhookUrl) {
   });
   const cmds = await tg(env, "setMyCommands", {
     commands: [
+      { command: "deal", description: "找价并评价：产品 [预算]" },
+      { command: "watch", description: "一句话加入每日关注：产品 [预算]" },
       { command: "search", description: "全网搜索任意关键词" },
       { command: "list", description: "查看关注清单" },
       { command: "add", description: "新增关注：关键词1, 关键词2 [价格]" },
@@ -138,6 +148,17 @@ async function handleUpdate(update, env) {
       case "search":
         if (!arg) return reply(env, chatId, "用法：/search 关键词");
         return search(env, sql, chatId, arg);
+      case "deal":
+        if (!arg) return reply(env, chatId, "用法：/deal 产品 [预算]，例：/deal 24寸办公显示器 ≤100");
+        return deal(env, sql, chatId, arg);
+      case "watch":
+        return watchProduct(env, sql, chatId, arg);
+      case "web":
+        return setWebQuery(env, sql, chatId, arg);
+      case "sites":
+        return showSites(env, sql, chatId);
+      case "site":
+        return editSites(env, sql, chatId, arg);
       case "list":
         return listWatches(env, sql, chatId);
       case "add":
@@ -229,13 +250,14 @@ async function geminiSummary(env, query, results) {
 
 async function listWatches(env, sql, chatId) {
   const rows = await sql.query(
-    "SELECT id, name, keywords, max_price, min_temp, active FROM watchlist ORDER BY id",
+    "SELECT id, name, keywords, max_price, min_temp, active, web_query FROM watchlist ORDER BY id",
   );
   if (!rows.length) return reply(env, chatId, "关注清单是空的。用 /add 添加。");
   const lines = rows.map((w) => {
     const price = w.max_price == null ? "价格不限" : `≤ ${Number(w.max_price)} €`;
     const kws = w.keywords.slice(0, 6).join(", ") + (w.keywords.length > 6 ? " …" : "");
-    return `<b>#${w.id} ${escapeHtml(w.name)}</b>${w.active ? "" : "（已停用）"}\n${price} · 热度 ≥ ${w.min_temp}°\n关键词：${escapeHtml(kws)}`;
+    const web = w.web_query ? `全网搜索：${escapeHtml(w.web_query)}` : "全网搜索：关闭";
+    return `<b>#${w.id} ${escapeHtml(w.name)}</b>${w.active ? "" : "（已停用）"}\n${price} · 热度 ≥ ${w.min_temp}°\n关键词：${escapeHtml(kws)}\n${web}`;
   });
   return reply(env, chatId, lines.join("\n\n"));
 }
@@ -250,11 +272,11 @@ async function addWatch(env, sql, chatId, arg) {
     );
   }
   const [row] = await sql.query(
-    "INSERT INTO watchlist (name, keywords, max_price) VALUES ($1, $2, $3) RETURNING id",
-    [keywords[0], keywords, maxPrice],
+    "INSERT INTO watchlist (name, keywords, max_price, web_query) VALUES ($1, $2, $3, $4) RETURNING id",
+    [keywords[0], keywords, maxPrice, keywords[0]],
   );
   const price = maxPrice == null ? "价格不限" : `≤ ${maxPrice} €`;
-  return reply(env, chatId, `已添加 #${row.id}：${escapeHtml(keywords.join(", "))}（${price}）。下次推送生效。`);
+  return reply(env, chatId, `已添加 #${row.id}：${escapeHtml(keywords.join(", "))}（${price}）。下次推送生效，也会加入每日全网扫描。`);
 }
 
 async function removeWatch(env, sql, chatId, arg) {
@@ -307,4 +329,201 @@ async function status(env, sql, chatId) {
     `本月搜索：${used} / ${TAVILY_MONTHLY_LIMIT}`,
   ];
   return reply(env, chatId, lines.join("\n"));
+}
+
+// ---------- 找价、加关注、站点管理（Dealabs 之外的网站）----------
+
+async function getSites(sql) {
+  const [row] = await sql.query("SELECT value FROM settings WHERE key = 'sites'");
+  const sites = (row?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return sites.length ? sites : DEFAULT_SITES;
+}
+
+// 失败返回 null（不记额度）；domains 为 null 时搜全网
+async function tavilyShop(env, sql, query, domains) {
+  const body = { query, search_depth: "basic", max_results: 8 };
+  if (domains) body.include_domains = domains.slice(0, 300);
+  const r = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.TAVILY_API_KEY}` },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) return null;
+  const data = await r.json();
+  await sql.query("INSERT INTO search_log (query, credits) VALUES ($1, 1)", [query]);
+  return (data.results || []).map((x) => ({ title: x.title, url: x.url, content: x.content }));
+}
+
+// Gemini 只是可选环节：没配置、额度用完或输出不合格都返回 null
+async function geminiCall(env, prompt, asJson) {
+  const key = (env.GEMINI_API_KEY || "").trim();
+  if (!key || key.toLowerCase() === "none") return null;
+  try {
+    const model = env.GEMINI_MODEL || "gemini-flash-lite-latest";
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2, ...(asJson ? { responseMimeType: "application/json" } : {}) },
+      }),
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text).join("").trim();
+    if (!text) return null;
+    return asJson ? JSON.parse(text) : text;
+  } catch {
+    return null;
+  }
+}
+
+// 把用户说的商品（可以是中文）转成法国购物站常用的法语关键词
+async function geminiProduct(env, text) {
+  const data = await geminiCall(
+    env,
+    "用户想在法国购买或监控这个商品：「" + text + "」。只输出 JSON：" +
+      '{"name":"中文简称，8 个字以内","keywords":["最多 5 个法语购物关键词短语，用来匹配 Dealabs 标题，如 ecran pc 24 pouces"],' +
+      '"web_query":"一句法语搜索词，含关键规格，不含价格"}。不要编造型号；用户没提的品牌不要加。',
+    true,
+  );
+  if (!data || typeof data !== "object") return null;
+  const keywords = [...new Set((Array.isArray(data.keywords) ? data.keywords : []).map((k) => normalize(k)).filter((k) => k.length >= 2))].slice(0, 5);
+  const webQuery = String(data.web_query || "").trim().slice(0, 120);
+  const name = String(data.name || "").trim().slice(0, 30) || text.slice(0, 30);
+  if (!keywords.length || !webQuery) return null;
+  return { name, keywords, webQuery };
+}
+
+async function geminiAdvice(env, query, budget, rows) {
+  const items = rows.slice(0, 6).map((r) => ({ title: r.title, site: r.site, price_eur: r.price, tags: r.tags }));
+  return geminiCall(
+    env,
+    "你是谨慎的购物助手。下面是在法国站点搜到的商品线索（JSON，价格来自搜索摘要，可能是旧价或起售价）。" +
+      "用中文写 2–3 句建议：哪条最值得点开、为什么、要注意什么。只依据给出的信息，不要编造参数或价格；信息不足就直说。\n\n" +
+      JSON.stringify({ query, budget_eur: budget, results: items }),
+    false,
+  ).then((t) => (t ? t.slice(0, 400) : null));
+}
+
+async function deal(env, sql, chatId, arg) {
+  const { text, budget } = splitBudget(arg);
+  if (!text) return reply(env, chatId, "用法：/deal 产品 [预算]，例：/deal 24寸办公显示器 ≤100");
+  return dealSearch(env, sql, chatId, text, budget);
+}
+
+async function dealSearch(env, sql, chatId, text, budget) {
+  const [{ used }] = await sql.query(
+    "SELECT COALESCE(SUM(credits), 0)::int AS used FROM search_log WHERE created_at >= date_trunc('month', now())",
+  );
+  if (used >= TAVILY_MONTHLY_LIMIT) {
+    return reply(env, chatId, "本月 Tavily 免费额度已用完，下个月 1 日自动恢复。");
+  }
+  await tg(env, "sendChatAction", { chat_id: chatId, action: "typing" });
+
+  let query = text;
+  let note = "";
+  if (hasCjk(text)) {
+    const spec = await geminiProduct(env, text);
+    if (spec) query = spec.webQuery;
+    else note = "\n\n<i>没有可用的 Gemini，中文搜索词在法国站点上效果可能很差，建议改用法语或英文。</i>";
+  }
+
+  let results = await tavilyShop(env, sql, query, await getSites(sql));
+  if (results === null) return reply(env, chatId, "搜索失败（Tavily），稍后再试。");
+  let spent = 1;
+  let widened = false;
+  if (results.length < 2 && used + 1 < TAVILY_MONTHLY_LIMIT) {
+    const more = await tavilyShop(env, sql, `${query} prix promo`, null);
+    if (more) {
+      results = more;
+      widened = true;
+      spent = 2;
+    }
+  }
+  if (!results.length) return reply(env, chatId, "没有找到结果，换个关键词试试。");
+
+  const { rows, summary } = evaluateResults(results, budget);
+  const head = `🛒 ${query}${budget != null ? `（预算 ≤ ${budget} €）` : ""}`;
+  let out = formatLeads(head, rows, summary, 6);
+  if (widened) out += "\n\n<i>指定站点里结果太少，已放宽到全网。</i>";
+  const advice = await geminiAdvice(env, query, budget, rows);
+  if (advice) out += `\n\n点评：${escapeHtml(advice)}`;
+  out += note;
+  const left = TAVILY_MONTHLY_LIMIT - used - spent;
+  if (left <= TAVILY_WARN_AT) out += `\n\n<i>本月搜索额度剩余 ${left} 次。</i>`;
+  return reply(env, chatId, out);
+}
+
+async function watchProduct(env, sql, chatId, arg) {
+  const { text, budget } = splitBudget(arg);
+  if (!text) return reply(env, chatId, "用法：/watch 产品 [预算]，例：/watch 机械键盘 80€（预算要带 € 或 ≤）");
+  let spec = await geminiProduct(env, text);
+  if (!spec) {
+    if (hasCjk(text)) {
+      return reply(
+        env,
+        chatId,
+        "现在没法把中文名自动转成法语关键词（Gemini 未配置或不可用）。\n请改用：/add 法语关键词1, 关键词2 [价格]\n例：/add clavier mecanique 80",
+      );
+    }
+    const keywords = splitKeywords(text);
+    if (!keywords.length) return reply(env, chatId, "用法：/watch 产品 [预算]");
+    spec = { name: keywords[0].slice(0, 30), keywords, webQuery: keywords[0] };
+  }
+  const [row] = await sql.query(
+    "INSERT INTO watchlist (name, keywords, max_price, web_query) VALUES ($1, $2, $3, $4) RETURNING id",
+    [spec.name, spec.keywords, budget, spec.webQuery],
+  );
+  const price = budget == null ? "价格不限" : `≤ ${budget} €`;
+  await reply(
+    env,
+    chatId,
+    `已加入关注 <b>#${row.id} ${escapeHtml(spec.name)}</b>（${price}）\nDealabs 关键词：${escapeHtml(spec.keywords.join(", "))}\n` +
+      `全网搜索词：${escapeHtml(spec.webQuery)}\n之后每次推送会同时看 Dealabs 和其他网站。先帮你查一次：`,
+  );
+  return dealSearch(env, sql, chatId, spec.webQuery, budget);
+}
+
+async function setWebQuery(env, sql, chatId, arg) {
+  const m = arg.match(/^(\d+)\s+([\s\S]+)$/);
+  if (!m) return reply(env, chatId, "用法：/web 编号 法语搜索词（none 关闭），例：/web 1 ecran pc 24 pouces promo");
+  const off = ["none", "无", "关闭"].includes(m[2].trim().toLowerCase());
+  const value = off ? "" : m[2].trim().slice(0, 120);
+  const rows = await sql.query("UPDATE watchlist SET web_query = $1 WHERE id = $2 RETURNING name", [value, Number(m[1])]);
+  if (!rows.length) return reply(env, chatId, `没有找到 #${m[1]}。`);
+  return reply(env, chatId, `#${m[1]} ${escapeHtml(rows[0].name)} 的全网搜索词：${off ? "已关闭" : escapeHtml(value)}。`);
+}
+
+async function showSites(env, sql, chatId) {
+  const sites = await getSites(sql);
+  const custom = sites.filter((s) => !DEFAULT_SITES.includes(s));
+  const lines = [`<b>搜索站点（${sites.length} 个）</b>`, escapeHtml(sites.join(", "))];
+  if (custom.length) lines.push(`你自己加的：${escapeHtml(custom.join(", "))}`);
+  lines.push("增删：/site +域名  /site -域名  恢复默认：/site reset");
+  return reply(env, chatId, lines.join("\n\n"));
+}
+
+async function editSites(env, sql, chatId, arg) {
+  if (arg.trim().toLowerCase() === "reset") {
+    await sql.query("DELETE FROM settings WHERE key = 'sites'");
+    return reply(env, chatId, "已恢复默认站点。");
+  }
+  const m = arg.trim().match(/^([+-])\s*(\S+)$/);
+  const domain = m && normalizeDomain(m[2]);
+  if (!m || !domain) return reply(env, chatId, "用法：/site +域名 或 /site -域名 或 /site reset，例：/site +hardware.fr");
+  let sites = await getSites(sql);
+  if (m[1] === "+") {
+    if (sites.includes(domain)) return reply(env, chatId, `${escapeHtml(domain)} 已经在清单里。`);
+    sites = [...sites, domain];
+  } else {
+    if (!sites.includes(domain)) return reply(env, chatId, `${escapeHtml(domain)} 不在清单里。`);
+    sites = sites.filter((s) => s !== domain);
+    if (!sites.length) return reply(env, chatId, "至少要保留一个站点。");
+  }
+  await sql.query(
+    "INSERT INTO settings (key, value) VALUES ('sites', $1) ON CONFLICT (key) DO UPDATE SET value = $1",
+    [sites.join(",")],
+  );
+  return reply(env, chatId, `${m[1] === "+" ? "已添加" : "已移除"} ${escapeHtml(domain)}，现在共 ${sites.length} 个站点。`);
 }

@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import config, db
+from . import config, db, web
 from .comments import lookup as comment_lookup
 from .comments import summarize_without_llm
 from .notify import format_deal, gemini_comments, ping_healthcheck, send_telegram
@@ -152,6 +152,12 @@ def run(force: bool = False) -> int:
             send_telegram("\n\n".join([header] + [format_deal(c) for c in candidates]))
             for c in candidates:
                 db.mark_notified(conn, c["guid"], c["verdict"])
+        try:  # 可选环节：Dealabs 之外的站点线索，失败不影响上面的推送
+            blocks = web.scan(conn, watches)
+            if blocks:
+                send_telegram("\n\n".join(["<b>DealRadar · 其他网站线索</b>"] + blocks))
+        except Exception as e:  # noqa: BLE001
+            log.warning("全网扫描失败：%s", e)
         if failed:
             send_telegram(f"⚠️ DealRadar：以下 RSS 本次读取失败：{', '.join(failed)}。其余正常处理。")
 
