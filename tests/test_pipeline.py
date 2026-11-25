@@ -54,6 +54,24 @@ def test_full_run_pushes_once(env):
     assert len(sent) == 1
 
 
+def test_run_sends_web_leads_after_dealabs(env, monkeypatch):
+    main, sent = env
+    monkeypatch.setattr(main.web, "scan", lambda conn, watches: ["<b>🌐 [显示器] 其他网站线索</b>\n1. x"])
+    assert main.run(force=True) == 0
+    assert len(sent) == 2
+    assert "其他网站线索" in sent[1] and "Samsung G31H" in sent[0]
+
+
+def test_web_scan_failure_does_not_break_dealabs_push(env, monkeypatch):
+    main, sent = env
+
+    def boom(conn, watches):
+        raise RuntimeError("tavily down")
+    monkeypatch.setattr(main.web, "scan", boom)
+    assert main.run(force=True) == 0
+    assert len(sent) == 1 and "Samsung G31H" in sent[0]
+
+
 def test_slot_logic():
     from radar.main import current_slot
     tz = ZoneInfo("Europe/Paris")

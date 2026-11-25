@@ -5,6 +5,7 @@ import time
 from datetime import date
 
 import psycopg
+import psycopg.errors
 
 from .config import DATABASE_URL
 from .parse import Deal
@@ -48,11 +49,56 @@ def finish_run(conn, run_id: int, status: str, fetched: int = 0, pushed: int = 0
 
 
 def load_watches(conn) -> list[Watch]:
-    rows = conn.execute(
-        "SELECT id, name, keywords, exclude, max_price, min_temp FROM watchlist WHERE active ORDER BY id"
-    ).fetchall()
-    return [Watch(r[0], r[1], list(r[2]), list(r[3] or []), float(r[4]) if r[4] is not None else None, r[5])
-            for r in rows]
+    try:
+        rows = conn.execute(
+            "SELECT id, name, keywords, exclude, max_price, min_temp, web_query "
+            "FROM watchlist WHERE active ORDER BY id"
+        ).fetchall()
+    except psycopg.errors.UndefinedColumn:  # 还没重跑新版 schema.sql 时，仍能正常推送 Dealabs
+        rows = [r + (None,) for r in conn.execute(
+            "SELECT id, name, keywords, exclude, max_price, min_temp FROM watchlist WHERE active ORDER BY id"
+        ).fetchall()]
+    return [Watch(r[0], r[1], list(r[2]), list(r[3] or []), float(r[4]) if r[4] is not None else None,
+                  r[5], r[6]) for r in rows]
+
+
+# ---- 全网补充线索 ----
+
+def month_search_used(conn) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(credits), 0)::int FROM search_log WHERE created_at >= date_trunc('month', now())"
+    ).fetchone()
+    return row[0]
+
+
+def log_search(conn, query: str, credits: int = 1):
+    conn.execute("INSERT INTO search_log (query, credits) VALUES (%s, %s)", (query, credits))
+
+
+def recent_scan(conn, tag: str, hours: int) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM search_log WHERE query = %s AND created_at > now() - make_interval(hours => %s) LIMIT 1",
+        (tag, hours),
+    ).fetchone()
+    return row is not None
+
+
+def get_sites(conn, default: list[str]) -> list[str]:
+    """用户用 /site 改过站点清单就用 settings 里的，否则用默认。"""
+    row = conn.execute("SELECT value FROM settings WHERE key = 'sites'").fetchone()
+    sites = [s for s in (row[0].split(",") if row else []) if s.strip()]
+    return sites or list(default)
+
+
+def lead_seen(conn, url: str) -> bool:
+    return conn.execute("SELECT 1 FROM web_leads WHERE url = %s", (url,)).fetchone() is not None
+
+
+def record_lead(conn, url: str, watch_id: int, title: str, price: float | None):
+    conn.execute(
+        "INSERT INTO web_leads (url, watch_id, title, price) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+        (url, watch_id, title, price),
+    )
 
 
 def upsert_deal(conn, d: Deal, watch_id: int | None) -> tuple[bool, bool]:

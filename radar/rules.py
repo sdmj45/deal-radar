@@ -18,6 +18,7 @@ class Watch:
     exclude: list[str]
     max_price: float | None
     min_temp: int
+    web_query: str | None = None  # 全网扫描用的搜索词（法语），None = 不扫
 
 
 def _has_phrase(text: str, phrase: str) -> bool:
@@ -28,14 +29,15 @@ def _has_phrase(text: str, phrase: str) -> bool:
 
 
 def match_watch(deal: Deal, watches: list[Watch]) -> Watch | None:
-    """返回第一个命中关键词、且没被排除词挡掉的关注项。"""
+    """返回命中关键词、且没被排除词挡掉的关注项；多个都命中时，命中的关键词最长（最具体）的优先，
+    这样新加的“ecran pc 24 pouces”能压过宽泛的“ecran pc”；一样具体时取编号小的。"""
     text = normalize(deal.title)
+    best, best_len = None, 0
     for w in watches:
-        if any(_has_phrase(text, k) for k in w.keywords) and not any(
-            _has_phrase(text, x) for x in w.exclude
-        ):
-            return w
-    return None
+        hits = [len(normalize(k)) for k in w.keywords if _has_phrase(text, k)]
+        if hits and not any(_has_phrase(text, x) for x in w.exclude) and max(hits) > best_len:
+            best, best_len = w, max(hits)
+    return best
 
 
 def is_trusted(merchant: str | None) -> bool:

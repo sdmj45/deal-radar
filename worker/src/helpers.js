@@ -95,15 +95,231 @@ export function dealabsFeedUrl(pathname) {
 
 export const HELP = [
   "<b>DealRadar 命令</b>",
-  "/search 关键词 — 全网搜索，如 /search 麦当劳 巴黎 优惠",
-  "/list — 查看关注清单",
-  "/add 关键词1, 关键词2 [价格] — 新增关注，如 /add ecran 27 4k, moniteur 27 4k 300",
-  "/price 编号 价格 — 设置心理价位（none 表示不限）",
-  "/heat 编号 热度 — 设置最低热度（默认 100）",
-  "/remove 编号 — 删除关注项",
+  "<b>找价格 / 加关注</b>",
+  "/deal 产品 [预算] — 在法国商家和比价站里找价并给出评价，如 /deal 24寸办公显示器 ≤100",
+  "/watch 产品 [预算] — 一句话加入每日关注（中文可用，会自动转成法语关键词），如 /watch 机械键盘 80€",
+  "/search 关键词 — 全网搜索任意内容，如 /search 麦当劳 巴黎 优惠",
+  "<b>管理</b>",
+  "/list — 查看关注清单    /remove 编号 — 删除",
+  "/add 关键词1, 关键词2 [价格] — 手动加关注（法语或英文关键词），如 /add ecran 27 4k, moniteur 27 4k 300",
+  "/price 编号 价格 — 心理价位（none 表示不限）",
+  "/heat 编号 热度 — Dealabs 最低热度（默认 100）",
+  "/web 编号 搜索词 — 设置每日全网扫描用的搜索词（none 关闭）",
+  "/sites — 查看搜索站点    /site +域名 或 -域名 或 reset — 增删站点",
   "/pause /resume — 暂停或恢复每日推送",
   "/status — 运行状态和本月搜索额度",
   "/id — 显示你的 chat ID",
   "",
-  "提示：关键词用法语或英文效果最好（Dealabs 标题是法语）。",
+  "预算要写成 300€ 或 ≤300，避免把型号数字当成价格。",
+  "关键词用法语或英文效果最好（Dealabs 标题是法语）。",
 ].join("\n");
+
+// ---------- Dealabs 之外的全网线索（与 radar/web.py 保持一致，共用 tests/fixtures/web_cases.json）----------
+
+export const SHOP_SITES = [
+  "amazon.fr", "fnac.com", "darty.com", "boulanger.com", "ldlc.com", "materiel.net",
+  "grosbill.com", "cybertek.fr", "topachat.com", "cdiscount.com", "rueducommerce.fr",
+  "pccomponentes.fr", "ubaldi.com", "backmarket.fr", "rakuten.com", "carrefour.fr",
+  "auchan.fr", "e.leclerc", "electrodepot.fr", "conforama.fr", "decathlon.fr",
+  "samsung.com", "apple.com", "dell.com", "lenovo.com", "hp.com", "asus.com",
+  "garmin.com", "bouyguestelecom.fr", "sfr.fr", "orange.fr", "sosh.fr",
+];
+export const INFO_SITES = [
+  "dealabs.com", "idealo.fr", "lesnumeriques.com", "clubic.com", "frandroid.com",
+  "phonandroid.com", "01net.com", "futura-sciences.com", "lcd-compare.com",
+  "touslesprix.com", "bonne-promo.com", "comparez-malin.fr", "montre-cardio-gps.fr",
+  "lesmobiles.com", "numerama.com", "generation-nt.com", "journaldugeek.com",
+];
+export const DEFAULT_SITES = [...SHOP_SITES, ...INFO_SITES];
+
+export const KIND_LABEL = {
+  shop: "可信商家",
+  info: "比价/资讯站，需点进核实商家",
+  other: "非主流站点，注意核实商家和保修",
+};
+const MIN_PRICE = 15;
+
+const SEP = "\\u00a0\\u202f ";
+const INT = `\\d{1,3}(?:[${SEP}]\\d{3})+|\\d+`;
+const RE_CENTS = /(?<![\d.,])(\d{1,4})€(\d{2})(?!\d)/g;
+const RE_AFTER = new RegExp(`(?<![\\d.,])(${INT})(?:[.,](\\d{1,2}))?(?!\\d)\\s?(?:€|eur\\b|euros?\\b)`, "gi");
+const RE_BEFORE = new RegExp(`(?:€|\\beur\\b)\\s?(${INT})(?:[.,](\\d{1,2}))?(?!\\d)`, "gi");
+const BAD_BEFORE = new RegExp(
+  "\\b(?:economi\\w*|remise|reduction|bonus|odr|code|livraison|frais|port|mois|mensu\\w*|" +
+    "au lieu de|pvc|conseill\\w*|initial\\w*|origine|ancien\\w*|avant|hors|habituel\\w*|catalogue)\\W{0,3}$",
+);
+const BAD_AFTER = new RegExp(
+  "^\\s?(?:(?:de\\s)?(?:reduction|remise|offert\\w*|bonus|economi\\w*|moins|frais|livraison|port)\\b" +
+    "|(?:/|par\\s)\\s?mois|(?:en|x)\\s?\\d)",
+);
+
+function fold(s) {
+  return String(s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+function toNumber(intPart, dec) {
+  let n = parseFloat(intPart.replace(/[   ]/g, ""));
+  if (dec) n += parseInt(dec.padEnd(2, "0"), 10) / 100;
+  return n;
+}
+
+function mask(text, s, e) {
+  return text.slice(0, s) + " ".repeat(e - s) + text.slice(e);
+}
+
+// 按出现顺序返回文本里的“售价”（欧元），排除旧价、折扣额、运费和分期
+export function extractPrices(text) {
+  text = String(text ?? "");
+  const found = [];
+  let masked = text;
+  for (const m of text.matchAll(RE_CENTS)) {
+    const s = m.index;
+    const e = s + m[0].length;
+    found.push([s, e, parseInt(m[1], 10) + parseInt(m[2], 10) / 100]);
+    masked = mask(masked, s, e);
+  }
+  for (const rx of [RE_AFTER, RE_BEFORE]) {
+    const spans = [];
+    for (const m of masked.matchAll(rx)) {
+      const s = m.index;
+      const e = s + m[0].length;
+      found.push([s, e, toNumber(m[1], m[2])]);
+      spans.push([s, e]);
+    }
+    for (const [s, e] of spans) masked = mask(masked, s, e);
+  }
+  found.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  const out = [];
+  for (const [start, end, value] of found) {
+    if (value < 5 || value > 5000) continue;
+    if (start > 0 && "-−".includes(text[start - 1])) continue;
+    if (BAD_BEFORE.test(fold(text.slice(Math.max(0, start - 24), start)))) continue;
+    if (BAD_AFTER.test(fold(text.slice(end, end + 24)))) continue;
+    out.push(Math.round(value * 100) / 100);
+  }
+  return out;
+}
+
+// 搜索摘要里常有几个价格，取最低的合理价；摘要价只是线索，下单前要点开确认
+export function pickPrice(title, content) {
+  const prices = extractPrices(`${title ?? ""} ${content ?? ""}`).filter((p) => p >= MIN_PRICE);
+  return prices.length ? Math.min(...prices) : null;
+}
+
+export function hostOf(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h.startsWith("www.") ? h.slice(4) : h;
+  } catch {
+    return "";
+  }
+}
+
+export function siteOf(host) {
+  const sorted = [...DEFAULT_SITES].sort((a, b) => b.length - a.length);
+  for (const d of sorted) if (host === d || host.endsWith("." + d)) return d;
+  return host;
+}
+
+export function classifyHost(host) {
+  const site = siteOf(host);
+  if (SHOP_SITES.includes(site)) return "shop";
+  if (INFO_SITES.includes(site)) return "info";
+  return "other";
+}
+
+const roundHalfUp = (x) => Math.floor(x + 0.5);
+
+function median(nums) {
+  const a = [...nums].sort((x, y) => x - y);
+  const n = a.length;
+  return n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+}
+
+// results: [{title, url, content}] -> { rows, summary }；行按“有价格的从低到高、无价格的在后”排序
+export function evaluateResults(results, maxPrice = null) {
+  const rows = results.map((r) => {
+    const host = hostOf(r.url || "");
+    return {
+      title: r.title || "",
+      url: r.url || "",
+      site: siteOf(host),
+      kind: classifyHost(host),
+      price: pickPrice(r.title, r.content),
+      tags: [],
+    };
+  });
+  const prices = rows.filter((r) => r.price != null).map((r) => r.price);
+  const med = prices.length >= 3 ? median(prices) : null;
+  for (const r of rows) {
+    r.tags.push(KIND_LABEL[r.kind]);
+    const p = r.price;
+    if (p == null) {
+      r.tags.push("摘要里没有价格");
+      continue;
+    }
+    if (maxPrice != null) r.tags.push(p <= maxPrice ? "低于预算" : "超预算");
+    if (med != null) {
+      if (p <= med * 0.85) r.tags.push(`比同批中位价 ${roundHalfUp(med)} € 低 ${roundHalfUp((1 - p / med) * 100)}%`);
+      else if (p >= med * 1.15) r.tags.push("高于同批中位价");
+    }
+  }
+  rows.sort((a, b) => (a.price == null) - (b.price == null) || (a.price ?? 0) - (b.price ?? 0));
+
+  const priced = rows.filter((r) => r.price != null);
+  if (!priced.length) return { rows, summary: "摘要里都没有价格，请点开链接核实。" };
+  const ok = priced.filter((r) => maxPrice == null || r.price <= maxPrice);
+  const best = ok.find((r) => r.kind === "shop") || ok[0] || null;
+  let first = `共 ${priced.length} 条带价格：最低 ${priced[0].price.toFixed(2)} €`;
+  if (med != null) first += `，中位 ${roundHalfUp(med)} €`;
+  const parts = [first];
+  parts.push(best ? `相对最划算：${best.site} ${best.price.toFixed(2)} €（${KIND_LABEL[best.kind]}）` : "没有符合预算的结果");
+  parts.push("价格取自搜索摘要，可能是起售价或旧价，下单前以商家页面为准");
+  return { rows, summary: parts.join("。") + "。" };
+}
+
+export function formatLeads(heading, rows, summary, limit = 5) {
+  const lines = [`<b>${escapeHtml(heading)}</b>`];
+  rows.slice(0, limit).forEach((r, i) => {
+    const price = r.price != null ? `${r.price.toFixed(2)} €` : "无价格";
+    lines.push(
+      `${i + 1}. <a href="${escapeHtml(r.url)}">${escapeHtml(r.title || r.url)}</a>\n` +
+        `   ${price} · ${escapeHtml(r.site)} · ${escapeHtml(r.tags.join("，"))}`,
+    );
+  });
+  lines.push(`评价：${escapeHtml(summary)}`);
+  return lines.join("\n");
+}
+
+// ---------- 新命令的解析 ----------
+
+export const hasCjk = (s) => /[㐀-鿿]/.test(String(s ?? ""));
+
+// "24寸办公显示器 ≤100" / "机械键盘 80€" / "ecran 27 4k 300 eur" -> { text, budget }
+// 预算必须带标记（€ / eur / 欧 / ≤ / < / 预算），避免把 "iphone 17" 里的 17 当成价格
+export function splitBudget(arg) {
+  const s = String(arg ?? "").trim();
+  const num = "(\\d+(?:[.,]\\d{1,2})?)";
+  const cur = "(?:€|eur|euros?|欧元?)";
+  const a = s.match(new RegExp(`^(.*?)\\s*(?:≤|<=|<|预算|budget)\\s?${num}\\s?${cur}?\\s*$`, "i"));
+  const b = s.match(new RegExp(`^(.*?)\\s*${num}\\s?${cur}\\s*$`, "i"));
+  const m = a || b;
+  if (!m) return { text: s, budget: null };
+  return { text: m[1].trim(), budget: Number(m[2].replace(",", ".")) };
+}
+
+// "ecran pc 24 pouces, moniteur 24" -> ["ecran pc 24 pouces", "moniteur 24"]（不处理价格）
+export function splitKeywords(text) {
+  const kws = String(text ?? "")
+    .split(/[,，;；]/)
+    .map((k) => normalize(k))
+    .filter((k) => k.length >= 2);
+  return [...new Set(kws)];
+}
+
+// "https://www.Boulanger.com/x" -> "boulanger.com"；不像域名返回 null
+export function normalizeDomain(input) {
+  let h = String(input ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").split(/[/?#]/)[0];
+  if (h.startsWith("www.")) h = h.slice(4);
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h) ? h : null;
+}

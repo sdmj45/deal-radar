@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS watchlist (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 全网扫描用的搜索词（法语）。NULL = 还没设置；空字符串 = 明确关闭
+ALTER TABLE watchlist ADD COLUMN IF NOT EXISTS web_query TEXT;
+
 CREATE TABLE IF NOT EXISTS deals (
     id            BIGSERIAL PRIMARY KEY,
     guid          TEXT NOT NULL UNIQUE,          -- RSS 唯一 ID，用于去重
@@ -49,6 +52,15 @@ CREATE TABLE IF NOT EXISTS search_log (
     query         TEXT NOT NULL,
     credits       INTEGER NOT NULL DEFAULT 1,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- 已经推送过的 Dealabs 之外的网页线索（按链接去重）
+CREATE TABLE IF NOT EXISTS web_leads (
+    url           TEXT PRIMARY KEY,
+    watch_id      INTEGER REFERENCES watchlist(id) ON DELETE SET NULL,
+    title         TEXT,
+    price         NUMERIC(10,2),
+    first_seen    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -89,3 +101,8 @@ SELECT * FROM (VALUES
    NULL::NUMERIC, 100)
 ) AS seed(name, keywords, exclude, max_price, min_temp)
 WHERE NOT EXISTS (SELECT 1 FROM watchlist);
+
+-- 给第一份关注清单补上全网搜索词（只补还没设置的）
+UPDATE watchlist SET web_query = 'ecran pc 24 pouces promo' WHERE web_query IS NULL AND name = '显示器';
+UPDATE watchlist SET web_query = 'smartphone promo' WHERE web_query IS NULL AND name = '手机';
+UPDATE watchlist SET web_query = 'montre connectee promo' WHERE web_query IS NULL AND name = '手表';

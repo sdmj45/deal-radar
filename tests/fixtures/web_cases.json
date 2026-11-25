@@ -1,0 +1,199 @@
+{
+ "extract": [
+  {
+   "text": "Écran 24\" à 64,99 €",
+   "prices": [
+    64.99
+   ]
+  },
+  {
+   "text": "64€99 chez Cdiscount",
+   "prices": [
+    64.99
+   ]
+  },
+  {
+   "text": "Prix : 1 299,00 € au lieu de 1 499 €",
+   "prices": [
+    1299.0
+   ]
+  },
+  {
+   "text": "Ou paie par mois 30,60 € en 6 mois",
+   "prices": []
+  },
+  {
+   "text": "-20 € de réduction avec le code NOEL",
+   "prices": []
+  },
+  {
+   "text": "PVC: 147,77 € 128,88 €",
+   "prices": [
+    128.88
+   ]
+  },
+  {
+   "text": "Frais de livraison 4,99 € ; prix 89 €",
+   "prices": [
+    89.0
+   ]
+  },
+  {
+   "text": "EUR 79,90 et €59.9",
+   "prices": [
+    79.9,
+    59.9
+   ]
+  },
+  {
+   "text": "à partir de 79 € seulement",
+   "prices": [
+    79.0
+   ]
+  },
+  {
+   "text": "Écran Dell 24 pouces 100 Hz sans prix",
+   "prices": []
+  },
+  {
+   "text": "Support écran 9,99 €",
+   "prices": [
+    9.99
+   ]
+  },
+  {
+   "text": "Offre : 129 euros livré",
+   "prices": [
+    129.0
+   ]
+  }
+ ],
+ "pick": [
+  {
+   "title": "Moniteur 24 pouces",
+   "content": "Support 9,99 € ... écran à 81,31 € (100,35 € avant)",
+   "price": 81.31
+  },
+  {
+   "title": "Câble HDMI 7,50 €",
+   "content": "",
+   "price": null
+  },
+  {
+   "title": "Dell SE2426H 81,31 €",
+   "content": "dès 92,02 € ailleurs",
+   "price": 81.31
+  }
+ ],
+ "sites": [
+  {
+   "url": "https://www.boulanger.com/ref/123",
+   "site": "boulanger.com",
+   "kind": "shop"
+  },
+  {
+   "url": "https://m.cdiscount.com/x",
+   "site": "cdiscount.com",
+   "kind": "shop"
+  },
+  {
+   "url": "https://www.dealabs.com/bons-plans/x-1",
+   "site": "dealabs.com",
+   "kind": "info"
+  },
+  {
+   "url": "https://leclaireur.fnac.com/a",
+   "site": "fnac.com",
+   "kind": "shop"
+  },
+  {
+   "url": "https://www.boutique-inconnue.fr/p",
+   "site": "boutique-inconnue.fr",
+   "kind": "other"
+  }
+ ],
+ "evaluate": [
+  {
+   "max_price": 100,
+   "results": [
+    {
+     "title": "Moniteur MSI Pro MP252L 24,5\" IPS 100Hz",
+     "url": "https://www.cdiscount.com/a",
+     "content": "Livraison 4,99 €. Prix : 64,99 €"
+    },
+    {
+     "title": "Dell SE2426H 24 pouces IPS 144Hz",
+     "url": "https://www.amazon.fr/b",
+     "content": "81,31 € au lieu de 100,35 €"
+    },
+    {
+     "title": "Test écran bureautique 24 pouces",
+     "url": "https://www.clubic.com/c",
+     "content": "Notre sélection à partir de 119 €"
+    },
+    {
+     "title": "Écran 24 pouces gaming",
+     "url": "https://www.boutique-inconnue.fr/d",
+     "content": "139,90 € seulement"
+    },
+    {
+     "title": "Guide d'achat écrans",
+     "url": "https://www.lesnumeriques.com/e",
+     "content": "Comment choisir sa dalle"
+    }
+   ],
+   "rows": [
+    {
+     "site": "cdiscount.com",
+     "kind": "shop",
+     "price": 64.99,
+     "tags": [
+      "可信商家",
+      "低于预算",
+      "比同批中位价 100 € 低 35%"
+     ]
+    },
+    {
+     "site": "amazon.fr",
+     "kind": "shop",
+     "price": 81.31,
+     "tags": [
+      "可信商家",
+      "低于预算",
+      "比同批中位价 100 € 低 19%"
+     ]
+    },
+    {
+     "site": "clubic.com",
+     "kind": "info",
+     "price": 119.0,
+     "tags": [
+      "比价/资讯站，需点进核实商家",
+      "超预算",
+      "高于同批中位价"
+     ]
+    },
+    {
+     "site": "boutique-inconnue.fr",
+     "kind": "other",
+     "price": 139.9,
+     "tags": [
+      "非主流站点，注意核实商家和保修",
+      "超预算",
+      "高于同批中位价"
+     ]
+    },
+    {
+     "site": "lesnumeriques.com",
+     "kind": "info",
+     "price": null,
+     "tags": [
+      "比价/资讯站，需点进核实商家",
+      "摘要里没有价格"
+     ]
+    }
+   ],
+   "summary": "共 4 条带价格：最低 64.99 €，中位 100 €。相对最划算：cdiscount.com 64.99 €（可信商家）。价格取自搜索摘要，可能是起售价或旧价，下单前以商家页面为准。"
+  }
+ ]
+}
