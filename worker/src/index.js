@@ -160,31 +160,31 @@ async function handleUpdate(update, env) {
     switch (cmd) {
       case "start":
       case "help":
-        return reply(env, chatId, HELP);
+        return await reply(env, chatId, HELP);
       case "search":
-        if (!arg) return reply(env, chatId, "用法：/search 关键词");
-        return search(env, sql, chatId, arg);
+        if (!arg) return await reply(env, chatId, "用法：/search 关键词");
+        return await search(env, sql, chatId, arg);
       case "deal":
-        if (!arg) return reply(env, chatId, "用法：/deal 产品 [预算]，例：/deal 24寸办公显示器 ≤100");
-        return deal(env, sql, chatId, arg);
+        if (!arg) return await reply(env, chatId, "用法：/deal 产品 [预算]，例：/deal 24寸办公显示器 ≤100");
+        return await deal(env, sql, chatId, arg);
       case "watch":
-        return watchProduct(env, sql, chatId, arg);
+        return await watchProduct(env, sql, chatId, arg);
       case "web":
-        return setWebQuery(env, sql, chatId, arg);
+        return await setWebQuery(env, sql, chatId, arg);
       case "sites":
-        return showSites(env, sql, chatId);
+        return await showSites(env, sql, chatId);
       case "site":
-        return editSites(env, sql, chatId, arg);
+        return await editSites(env, sql, chatId, arg);
       case "list":
-        return listWatches(env, sql, chatId);
+        return await listWatches(env, sql, chatId);
       case "add":
-        return addWatch(env, sql, chatId, arg);
+        return await addWatch(env, sql, chatId, arg);
       case "remove":
-        return removeWatch(env, sql, chatId, arg);
+        return await removeWatch(env, sql, chatId, arg);
       case "price":
-        return setPrice(env, sql, chatId, arg);
+        return await setPrice(env, sql, chatId, arg);
       case "heat":
-        return setHeat(env, sql, chatId, arg);
+        return await setHeat(env, sql, chatId, arg);
       case "pause":
       case "resume": {
         const paused = cmd === "pause" ? "true" : "false";
@@ -192,12 +192,12 @@ async function handleUpdate(update, env) {
           "INSERT INTO settings (key, value) VALUES ('paused', $1) ON CONFLICT (key) DO UPDATE SET value = $1",
           [paused],
         );
-        return reply(env, chatId, cmd === "pause" ? "已暂停每日推送。/resume 恢复。" : "已恢复每日推送。");
+        return await reply(env, chatId, cmd === "pause" ? "已暂停每日推送。/resume 恢复。" : "已恢复每日推送。");
       }
       case "status":
-        return status(env, sql, chatId);
+        return await status(env, sql, chatId);
       default:
-        return reply(env, chatId, "不认识这个命令。/help 查看用法。");
+        return await reply(env, chatId, "不认识这个命令。/help 查看用法。");
     }
   } catch (e) {
     console.error(e);
