@@ -3,7 +3,7 @@ name: 部署 Telegram 机器人
 on:
   push:
     branches: [main]
-    paths: ["worker/**"]
+    paths: ["worker/**", "schema.sql", ".github/workflows/deploy-worker.yml"]
   workflow_dispatch:
 
 jobs:
@@ -12,6 +12,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: 升级数据库结构（schema.sql 可重复执行，先于部署，避免机器人和库不一致）
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f schema.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
