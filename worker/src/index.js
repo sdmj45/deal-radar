@@ -79,12 +79,28 @@ async function tg(env, method, body) {
 
 async function reply(env, chatId, text) {
   for (const chunk of splitMessage(text)) {
-    await tg(env, "sendMessage", {
+    const res = await tg(env, "sendMessage", {
       chat_id: chatId,
       text: chunk,
       parse_mode: "HTML",
       disable_web_page_preview: true,
     });
+    if (res && res.ok === false) {
+      // HTML 解析失败等：降级为纯文本重发，保证一定有回复
+      console.error("sendMessage failed", res.error_code, res.description);
+      const plain = chunk
+        .replace(/<[^>]*>/g, "")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, "&");
+      const retry = await tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: plain.slice(0, 4096) || "（空）",
+        disable_web_page_preview: true,
+      });
+      if (retry && retry.ok === false) console.error("plain retry failed", retry.description);
+    }
   }
 }
 
