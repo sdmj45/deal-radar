@@ -93,13 +93,24 @@ export function rankProducts(items, budget = null) {
   return scored;
 }
 
+// 只有完整 http(s) 地址才生成链接，否则只显示文字
+export const safeHref = (u) => {
+  try {
+    const x = new URL(String(u ?? "").trim());
+    return x.protocol === "https:" || x.protocol === "http:" ? x.href : null;
+  } catch { return null; }
+};
+// 中文标点紧贴域名时 Telegram 会把“：域名”误识别成链接（打开 xn--… 空白页），所以来源之间、标签后都留空格
+const joinSources = (arr) => arr.map(escapeHtml).join(" · ");
+
 const star = (n) => "★".repeat(n) + "☆".repeat(5 - n);
 
 export function formatBest(heading, ranked, verdict, pageSources, budget = null, limit = 4) {
   const lines = [`<b>🏆 ${escapeHtml(heading)}${budget != null ? `（预算 ≤ ${budget} €）` : ""}</b>`];
   ranked.slice(0, limit).forEach((x, i) => {
     const price = x.offer ? `${x.offer.total.toFixed(2)} €` : "没找到报价";
-    const head = x.offer ? `<a href="${escapeHtml(x.offer.url)}">${escapeHtml(x.name)}</a>` : escapeHtml(x.name);
+    const href = x.offer ? safeHref(x.offer.url) : null;
+    const head = href ? `<a href="${escapeHtml(href)}">${escapeHtml(x.name)}</a>` : escapeHtml(x.name);
     const rate = x.value == null ? "数据不足，未排名" : `${star(x.stars)}${x.over ? " 超预算" : ""}`;
     lines.push(`\n${i + 1}. ${head} · ${price}${x.offer ? `（${escapeHtml(x.offer.site)}，含运费${x.offer.kind === "eu" ? "估算" : ""}）` : ""} · ${rate}`);
     const bits = [];
@@ -108,10 +119,10 @@ export function formatBest(heading, ranked, verdict, pageSources, budget = null,
     if (bits.length) lines.push(`   ${bits.join("，")}`);
     if (x.pros.length) lines.push(`   👍 ${escapeHtml(x.pros.join("；"))}`);
     if (x.cons.length) lines.push(`   👎 ${escapeHtml(x.cons.join("；"))}`);
-    lines.push(`   来源：${escapeHtml(x.sources.join("、"))}`);
+    lines.push(`   来源： ${joinSources(x.sources)}`);
   });
   if (verdict) lines.push(`\n✅ ${mdToHtml(escapeHtml(verdict))}`);
-  lines.push(`\n<i>性价比 = 评测评分 × (同组中位价 ÷ 含运费总价)^0.7，仅供参考；评分与点评取自：${escapeHtml(pageSources.join("、") || "搜索摘要")}。价格以商家页为准。</i>`);
+  lines.push(`\n<i>性价比 = 评测评分 × (同组中位价 ÷ 含运费总价)^0.7，仅供参考；评分与点评取自： ${pageSources.length ? joinSources(pageSources) : "搜索摘要"}。价格以商家页为准。</i>`);
   return lines.join("\n");
 }
 
