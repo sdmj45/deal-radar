@@ -51,7 +51,16 @@ KIND_LABEL = {
     "info": "比价/资讯站，需点进核实商家",
     "other": "非主流站点，注意核实商家和保修",
 }
-EU_SHIP_EST = 9.99  # 欧盟商家寄法国的运费估算（欧元）；没有逐站运费数据，下单前以结账页为准
+# 欧盟商家寄法国的运费（欧元）。这是代码里的兜底估算表：页面抓不到运费时才用，下单前以结账页为准
+SHIP_TABLE = {
+    "amazon.de": 5.99, "amazon.es": 5.99, "amazon.it": 5.99, "amazon.nl": 5.99, "amazon.com.be": 5.99,
+    "alternate.de": 14.99, "notebooksbilliger.de": 12.99, "mindfactory.de": 14.99, "caseking.de": 12.99,
+    "cyberport.de": 12.99, "computeruniverse.net": 9.99, "mediamarkt.de": 14.99, "mediamarkt.es": 14.99,
+    "mediamarkt.it": 14.99, "mediamarkt.nl": 14.99, "mediamarkt.be": 14.99, "saturn.de": 14.99,
+    "pccomponentes.com": 9.99, "coolblue.nl": 9.99, "coolblue.be": 9.99, "bol.com": 9.99,
+    "unieuro.it": 14.99, "euronics.it": 14.99, "expert.de": 14.99,
+}
+RISK_NOTE = "海外退货、保修和运费请在结账页核实"
 MIN_PRICE = 15  # 低于这个数的多半是配件或运费
 
 # ---------- 价格提取 ----------
@@ -192,32 +201,89 @@ def evaluate(results: list[dict], max_price: float | None = None) -> tuple[list[
     return rows, "。".join(parts) + "。"
 
 
+_RE_SHIP = re.compile(
+    r"(?:livraison|frais de port|versand|lieferung|envio|spedizione|verzending|shipping|delivery)\W{0,3}"
+    r"(?:[^\d\n]{0,25}?)(?:(gratuit\w*|gratis|kostenlos|free|offert\w*|gratuita)|(\d{1,3}(?:[.,]\d{1,2})?)\s?(?:€|eur))")
+
+
+def ship_from_text(text: str) -> float | None:
+    """从商品页文本里找“运费”：写着免费返回 0，写着金额返回金额，找不到返回 None。"""
+    m = _RE_SHIP.search(_fold(text or ""))
+    if not m:
+        return None
+    if m.group(1):
+        return 0.0
+    v = float(m.group(2).replace(",", "."))
+    return v if v <= 60 else None
+
+
+def ship_of(row: dict) -> tuple[float | None, str]:
+    """返回 (运费, 来源)：页面抓取 > 商家运费表 > 未知。法国商家没抓到就按 0 算。"""
+    if row.get("ship") is not None:
+        return row["ship"], "页面抓取"
+    if row["kind"] == "shop":
+        return 0.0, ""
+    if row["site"] in SHIP_TABLE:
+        return SHIP_TABLE[row["site"]], "商家运费表估算"
+    return None, "运费未知"
+
+
 def recommend(rows: list[dict], max_price: float | None = None) -> str | None:
-    """从带价格的行里选“总价”最低的可信商家：法国商家按商品价，欧盟商家加运费估算。没有可推荐的返回 None。"""
-    cands = []
+    """比“商品价 + 寄法国运费”的总价。只有外国商家总价低于法国最低价才推荐外国商家；没有可推荐的返回 None。"""
+    fr, eu, unknown = [], [], []
     for r in rows:
         if r["price"] is None or r["kind"] not in ("shop", "eu"):
             continue
         if max_price is not None and r["price"] > max_price:
             continue
-        ship = EU_SHIP_EST if r["kind"] == "eu" else 0.0
-        cands.append((round(r["price"] + ship, 2), r, ship))
-    if not cands:
+        ship, src = ship_of(r)
+        if ship is None:
+            unknown.append(r)
+            continue
+        (fr if r["kind"] == "shop" else eu).append((round(r["price"] + ship, 2), r, ship, src))
+    fr.sort(key=lambda c: c[0])
+    eu.sort(key=lambda c: c[0])
+    if not fr and not eu:
         return None
-    cands.sort(key=lambda c: c[0])
-    total, best, ship = cands[0]
-    fr = [c for c in cands if c[1]["kind"] == "shop"]
-    if best["kind"] == "eu":
-        line = (f"首选：{best['site']} 商品 {best['price']:.2f} € + 运费约 {ship:.2f} €（估算）= {total:.2f} €")
+    line = ""
+    if eu and (not fr or eu[0][0] < fr[0][0]):
+        total, r, ship, src = eu[0]
+        line = f"首选：{r['site']} 商品 {r['price']:.2f} € + 运费 {ship:.2f} €（{src}）= {total:.2f} €"
         if fr:
             line += f"，比法国最低 {fr[0][0]:.2f} €（{fr[0][1]['site']}）省 {fr[0][0] - total:.2f} €"
-        line += "。注意：海外退货、保修和运费请在结账页核实"
+        else:
+            line += "（没有可比的法国报价）"
+        line += f"。注意：{RISK_NOTE}"
     else:
-        line = f"首选：{best['site']} {total:.2f} €（法国商家）"
-        eu = [c for c in cands if c[1]["kind"] == "eu"]
+        total, r, ship, src = fr[0]
+        line = f"首选：{r['site']} {total:.2f} €（法国商家）"
         if eu:
-            line += f"；欧盟最低 {eu[0][1]['site']} 含估算运费 {eu[0][0]:.2f} €，没有更便宜"
+            line += f"；国外最低 {eu[0][1]['site']} 含运费 {eu[0][0]:.2f} €，没有更便宜"
+    if unknown:
+        u = min(unknown, key=lambda x: x["price"])
+        if total is not None and u["price"] < total:
+            line += f"；另有 {u['site']} 商品价 {u['price']:.2f} €，运费未知，需自行核实"
     return line + "。"
+
+
+def verify_top(rows: list[dict], n: int = 2) -> None:
+    """对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费免密钥），补上真实运费并核对摘要价。任何失败静默跳过。"""
+    cand = [r for r in rows if r["price"] is not None and r["kind"] in ("shop", "eu") and r["url"]]
+    for r in sorted(cand, key=lambda r: r["price"])[:n]:
+        try:
+            resp = requests.get("https://r.jina.ai/" + r["url"], timeout=25, headers={"Accept": "text/plain"})
+            if not resp.ok:
+                continue
+            text = resp.text[:60000]
+            ship = ship_from_text(text)
+            if ship is not None:
+                r["ship"] = ship
+            if r["price"] in extract_prices(text):
+                r["tags"].append("页面已核实价格")
+            else:
+                r["tags"].append("页面未见该价格，以商家页为准")
+        except Exception as e:  # 页面抓取是可选环节
+            log.warning("抓取页面失败：%s", e)
 
 
 def format_leads(heading: str, rows: list[dict], summary: str, limit: int = 5,
@@ -374,5 +440,6 @@ def scan(conn, watches, now_label: str = "") -> list[str]:
             continue
         for r in fresh:
             db.record_lead(conn, r["url"], w.id, r["title"], r["price"])
+        verify_top(fresh)
         blocks.append(format_leads(f"🌐 [{w.name}] 其他网站线索", fresh, summary, max_price=w.max_price))
     return blocks

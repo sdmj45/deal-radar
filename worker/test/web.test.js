@@ -14,6 +14,7 @@ import {
   splitBudget,
   splitKeywords,
   recommend,
+  shipFromText,
 } from "../src/helpers.js";
 
 // 与 Python 端共用同一份用例，保证两边行为一致
@@ -48,6 +49,10 @@ test("evaluateResults matches shared cases", () => {
 
 test("recommend matches shared cases", () => {
   for (const c of CASES.recommend) assert.equal(recommend(c.rows, c.max_price), c.text);
+});
+
+test("shipFromText matches shared cases", () => {
+  for (const c of CASES.ship) assert.equal(shipFromText(c.text), c.ship, c.text);
 });
 
 test("formatLeads escapes html and shows price", () => {

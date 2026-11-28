@@ -209,3 +209,16 @@ def test_multi_search_all_fail_returns_none(monkeypatch):
 def test_recommend_matches_shared_cases():
     for c in CASES["recommend"]:
         assert web.recommend(c["rows"], c["max_price"]) == c["text"]
+
+
+def test_ship_from_text_shared_cases():
+    for c in CASES["ship"]:
+        assert web.ship_from_text(c["text"]) == c["ship"], c["text"]
+
+
+def test_ship_table_matches_worker():
+    js = (ROOT / "worker" / "src" / "helpers.js").read_text()
+    body = re.search(r"export const SHIP_TABLE = \{(.*?)\};", js, re.S).group(1)
+    table = {k: float(v) for k, v in re.findall(r'"([^"]+)":\s*([\d.]+)', body)}
+    assert table == web.SHIP_TABLE
+    assert set(web.SHIP_TABLE) == set(web.EU_SITES)
