@@ -21,19 +21,16 @@ jobs:
           node-version: "22"
       - run: npm install
         working-directory: worker
-      - name: 部署到 Cloudflare Workers 并写入密钥
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: worker
-          secrets: |
-            TELEGRAM_BOT_TOKEN
-            TELEGRAM_CHAT_ID
-            DATABASE_URL
-            TAVILY_API_KEY
-            GEMINI_API_KEY
-            WEBHOOK_SECRET
+      - name: 确定要写入的密钥（可选的搜索源没配置就跳过，避免空值导致部署失败）
+        id: sec
+        run: |
+          {
+            echo "list<<EOF"
+            for n in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID DATABASE_URL TAVILY_API_KEY GEMINI_API_KEY WEBHOOK_SECRET BRAVE_API_KEY GOOGLE_CSE_KEY GOOGLE_CSE_CX; do
+              if [ -n "${!n}" ]; then echo "$n"; fi
+            done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -41,3 +38,23 @@ jobs:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+          GOOGLE_CSE_KEY: ${{ secrets.GOOGLE_CSE_KEY }}
+          GOOGLE_CSE_CX: ${{ secrets.GOOGLE_CSE_CX }}
+      - name: 部署到 Cloudflare Workers 并写入密钥
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          secrets: ${{ steps.sec.outputs.list }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
+          GOOGLE_CSE_KEY: ${{ secrets.GOOGLE_CSE_KEY }}
+          GOOGLE_CSE_CX: ${{ secrets.GOOGLE_CSE_CX }}

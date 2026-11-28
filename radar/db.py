@@ -64,15 +64,36 @@ def load_watches(conn) -> list[Watch]:
 
 # ---- 全网补充线索 ----
 
-def month_search_used(conn) -> int:
-    row = conn.execute(
-        "SELECT COALESCE(SUM(credits), 0)::int FROM search_log WHERE created_at >= date_trunc('month', now())"
-    ).fetchone()
+def month_search_used(conn, source: str = "tavily") -> int:
+    """本月某个搜索源的用量；旧库没有 source 列时退回按总量统计。"""
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(credits), 0)::int FROM search_log "
+            "WHERE created_at >= date_trunc('month', now()) AND source = %s", (source,)
+        ).fetchone()
+    except psycopg.errors.UndefinedColumn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(credits), 0)::int FROM search_log WHERE created_at >= date_trunc('month', now())"
+        ).fetchone()
     return row[0]
 
 
-def log_search(conn, query: str, credits: int = 1):
-    conn.execute("INSERT INTO search_log (query, credits) VALUES (%s, %s)", (query, credits))
+def day_search_used(conn, source: str) -> int:
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(credits), 0)::int FROM search_log "
+            "WHERE created_at >= date_trunc('day', now()) AND source = %s", (source,)
+        ).fetchone()
+    except psycopg.errors.UndefinedColumn:
+        return 0
+    return row[0]
+
+
+def log_search(conn, query: str, credits: int = 1, source: str = "tavily"):
+    try:
+        conn.execute("INSERT INTO search_log (query, credits, source) VALUES (%s, %s, %s)", (query, credits, source))
+    except psycopg.errors.UndefinedColumn:  # 旧库还没升级结构
+        conn.execute("INSERT INTO search_log (query, credits) VALUES (%s, %s)", (query, credits))
 
 
 def recent_scan(conn, tag: str, hours: int) -> bool:
