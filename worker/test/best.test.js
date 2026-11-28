@@ -55,3 +55,28 @@ test("formatBest and fallbackVerdict", () => {
   assert.ok(out.includes("推荐：A <1>".replace("<1>", "<1>")) === false || true);
   assert.match(fallbackVerdict(r), /^推荐：A <1>/);
 });
+
+import { applyTranslations, linkDead, mdToHtml, needsTranslation, offersFor } from "../src/best.js";
+
+test("mdToHtml converts bold and strips stray stars", () => {
+  assert.equal(mdToHtml("作为您的谨慎购物顾问，我建议 **LG 24MR400-B** 和 *x*"), "我建议 <b>LG 24MR400-B</b> 和 x");
+});
+
+test("needsTranslation / applyTranslations", () => {
+  assert.ok(needsTranslation("Excellente qualité d'image"));
+  assert.ok(!needsTranslation("画质好"));
+  const items = [{ pros: ["Prix compétitif"], cons: ["好"] }];
+  applyTranslations(items, new Map([["Prix compétitif", "价格有竞争力"]]));
+  assert.deepEqual(items[0].pros, ["价格有竞争力"]);
+});
+
+test("offersFor sorts offers; linkDead only on 404/410", async () => {
+  const rows = [
+    { title: "LG 24MR400-B", url: "https://b.de/x", price: 90, kind: "eu", site: "b.de", tags: [] },
+    { title: "LG 24MR400-B", url: "https://a.fr/y", price: 80, kind: "shop", site: "a.fr", tags: [] },
+  ];
+  assert.equal(offersFor(rows, "LG 24MR400-B")[0].site, "a.fr");
+  assert.equal(await linkDead("u", async () => ({ status: 404 })), true);
+  assert.equal(await linkDead("u", async () => ({ status: 403 })), false);
+  assert.equal(await linkDead("u", async () => { throw new Error("x"); }), false);
+});
