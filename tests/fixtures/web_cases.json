@@ -226,7 +226,7 @@
           "price": 40.0
         }
       ],
-      "text": "首选：amazon.de 商品 50.00 € + 运费 5.99 €（商家运费表估算）= 55.99 €，比法国最低 64.99 €（cdiscount.com）省 9.00 €。注意：海外退货、保修和运费请在结账页核实。"
+      "text": "首选：amazon.de 商品 50.00 € + 运费 5.99 €（商家运费表估算）= 55.99 €，比法国最低 64.99 €（cdiscount.com）省 9.00 €。注意：海外退货、保修和运费请在结账页核实。\n备选：\n2. cdiscount.com 64.99 €（法国商家）"
     },
     {
       "max_price": null,
@@ -242,7 +242,7 @@
           "price": 62.0
         }
       ],
-      "text": "首选：cdiscount.com 64.99 €（法国商家）；国外最低 amazon.de 含运费 67.99 €，没有更便宜。"
+      "text": "首选：cdiscount.com 64.99 €（法国商家）；国外最低 amazon.de 含运费 67.99 €，没有更便宜。\n备选：\n2. amazon.de 商品 62.00 € + 运费 5.99 €（商家运费表估算）= 67.99 €"
     },
     {
       "max_price": null,
@@ -264,7 +264,7 @@
           "price": 30.0
         }
       ],
-      "text": "首选：alternate.de 商品 45.00 € + 运费 0.00 €（页面抓取）= 45.00 €，比法国最低 64.99 €（cdiscount.com）省 19.99 €。注意：海外退货、保修和运费请在结账页核实；另有 inconnu.de 商品价 30.00 €，运费未知，需自行核实。"
+      "text": "首选：alternate.de 商品 45.00 € + 运费 0.00 €（页面抓取）= 45.00 €，比法国最低 64.99 €（cdiscount.com）省 19.99 €。注意：海外退货、保修和运费请在结账页核实；另有 inconnu.de 商品价 30.00 €，运费未知，需自行核实。\n备选：\n2. cdiscount.com 64.99 €（法国商家）"
     },
     {
       "max_price": null,
@@ -303,6 +303,43 @@
         }
       ],
       "text": null
+    },
+    {
+      "max_price": null,
+      "rows": [
+        {
+          "site": "cdiscount.com",
+          "kind": "shop",
+          "price": 64.99
+        },
+        {
+          "site": "amazon.fr",
+          "kind": "shop",
+          "price": 66.0
+        },
+        {
+          "site": "amazon.de",
+          "kind": "eu",
+          "price": 50.0
+        },
+        {
+          "site": "alternate.de",
+          "kind": "eu",
+          "price": 45.0,
+          "ship": 0.0
+        },
+        {
+          "site": "coolblue.nl",
+          "kind": "eu",
+          "price": 52.0
+        },
+        {
+          "site": "bol.com",
+          "kind": "eu",
+          "price": 58.0
+        }
+      ],
+      "text": "首选：alternate.de 商品 45.00 € + 运费 0.00 €（页面抓取）= 45.00 €，比法国最低 64.99 €（cdiscount.com）省 19.99 €。注意：海外退货、保修和运费请在结账页核实。\n备选：\n2. amazon.de 商品 50.00 € + 运费 5.99 €（商家运费表估算）= 55.99 €\n3. coolblue.nl 商品 52.00 € + 运费 9.99 €（商家运费表估算）= 61.99 €\n4. cdiscount.com 64.99 €（法国商家）"
     }
   ],
   "ship": [
