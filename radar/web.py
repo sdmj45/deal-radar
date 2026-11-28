@@ -277,7 +277,7 @@ def recommend(rows: list[dict], max_price: float | None = None) -> str | None:
     return line
 
 
-def verify_top(rows: list[dict], n: int = 2) -> None:
+def verify_top(rows: list[dict], n: int = 3) -> None:
     """对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费免密钥），补上真实运费并核对摘要价。任何失败静默跳过。"""
     cand = [r for r in rows if r["price"] is not None and r["kind"] in ("shop", "eu") and r["url"]]
     for r in sorted(cand, key=lambda r: r["price"])[:n]:
@@ -385,12 +385,17 @@ def google_search(query: str, time_range: str | None = None, max_results: int = 
         return None
 
 
-def multi_search(query: str, domains: list[str] | None = None, time_range: str | None = None) -> list[dict] | None:
-    """所有已配置的搜索源各搜一次，按链接去重合并。全部失败/都没配置返回 None（调用方据此跳过）。"""
+def multi_search(query: str, domains: list[str] | None = None, time_range: str | None = None,
+                 skip: set[str] | None = None, used: list[str] | None = None) -> list[dict] | None:
+    """所有已配置的搜索源各搜一次，按链接去重合并。全部失败/都没配置返回 None（调用方据此跳过）。
+    skip：额度用完的来源名；used：返回时填入实际成功的来源名（用于分来源记账）。"""
+    skip = skip or set()
     merged, seen, ok = [], set(), False
-    for fn in (lambda: tavily_search(query, domains, time_range=time_range),
-               lambda: brave_search(query, time_range),
-               lambda: google_search(query, time_range)):
+    for name, fn in (("tavily", lambda: tavily_search(query, domains, time_range=time_range)),
+                     ("brave", lambda: brave_search(query, time_range)),
+                     ("google", lambda: google_search(query, time_range))):
+        if name in skip:
+            continue
         try:
             res = fn()
         except Exception as e:  # 任何一个来源出错都不影响其他来源
@@ -399,12 +404,26 @@ def multi_search(query: str, domains: list[str] | None = None, time_range: str |
         if res is None:
             continue
         ok = True
+        if used is not None:
+            used.append(name)
         for x in res:
             key = (x.get("url") or "").split("#")[0].rstrip("/")
             if key and key not in seen:
                 seen.add(key)
                 merged.append(x)
     return merged if ok else None
+
+
+def exhausted_sources(conn) -> set[str]:
+    """额度已用完的来源（按各自的免费额度分别判断）。"""
+    out = set()
+    if db.month_search_used(conn, "tavily") >= config.WEB_SCAN_BUDGET:
+        out.add("tavily")
+    if db.month_search_used(conn, "brave") >= config.BRAVE_MONTHLY_LIMIT:
+        out.add("brave")
+    if db.day_search_used(conn, "google") >= config.GOOGLE_DAILY_LIMIT:
+        out.add("google")
+    return out
 
 
 def _worth_showing(row: dict, max_price: float | None, med: float | None) -> bool:
@@ -424,8 +443,10 @@ def scan(conn, watches, now_label: str = "") -> list[str]:
     """
     if not (config.TAVILY_API_KEY or config.BRAVE_API_KEY or config.GOOGLE_CSE_KEY) or config.WEB_SCANS_PER_RUN <= 0:
         return []
-    if db.month_search_used(conn) >= config.WEB_SCAN_BUDGET:
-        log.info("本月搜索额度已超过 %d，跳过全网扫描", config.WEB_SCAN_BUDGET)
+    skip = exhausted_sources(conn)
+    if len(skip) >= sum(map(bool, (config.TAVILY_API_KEY, config.BRAVE_API_KEY,
+                                   config.GOOGLE_CSE_KEY and config.GOOGLE_CSE_CX))):
+        log.info("所有搜索源的额度都已用完（%s），跳过全网扫描", ",".join(sorted(skip)))
         return []
     domains = [d for d in db.get_sites(conn, DEFAULT_SITES) if d not in SCAN_EXCLUDE]
     blocks, done = [], 0
@@ -437,11 +458,13 @@ def scan(conn, watches, now_label: str = "") -> list[str]:
         tag = f"webscan:{w.id}"
         if db.recent_scan(conn, tag, config.WEB_SCAN_INTERVAL_HOURS):
             continue
-        results = multi_search(w.web_query, domains, time_range="week")
+        used: list[str] = []
+        results = multi_search(w.web_query, domains, time_range="week", skip=skip, used=used)
         if results is None:
             continue
         done += 1
-        db.log_search(conn, tag)
+        for src in used:
+            db.log_search(conn, tag, source=src)
         rows, summary = evaluate(results, w.max_price)
         prices = [r["price"] for r in rows if r["price"] is not None]
         med = median(prices) if len(prices) >= 3 else None

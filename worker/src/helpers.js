@@ -98,6 +98,7 @@ export const HELP = [
   "<b>找价格 / 加关注</b>",
   "/deal 产品 [预算] — 在法国商家和比价站里找价并给出评价，如 /deal 24寸办公显示器 ≤100",
   "/watch 产品 [预算] — 一句话加入每日关注（中文可用，会自动转成法语关键词），如 /watch 机械键盘 80€",
+  "直接发文字（如 24寸显示器 ≤100）等同 /deal",
   "/search 关键词 — 全网搜索任意内容，如 /search 麦当劳 巴黎 优惠",
   "<b>管理</b>",
   "/list — 查看关注清单    /remove 编号 — 删除",
@@ -366,7 +367,7 @@ export function recommend(rows, maxPrice = null) {
 }
 
 // 对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费），补真实运费并核对摘要价；任何失败静默跳过
-export async function verifyTop(rows, fetchFn = fetch, n = 2) {
+export async function verifyTop(rows, fetchFn = fetch, n = 3) {
   const cand = rows.filter((r) => r.price != null && ["shop", "eu"].includes(r.kind) && r.url)
     .sort((a, b) => a.price - b.price).slice(0, n);
   await Promise.all(cand.map(async (r) => {
