@@ -12,6 +12,9 @@ import {
   formatLeads,
   formatSearch,
   hasCjk,
+  classifyHost,
+  hostOf,
+  siteOf,
   normalize,
   normalizeDomain,
   parseAdd,
@@ -21,12 +24,14 @@ import {
   splitKeywords,
   splitMessage,
 } from "./helpers.js";
+import { cheapestTotal, cleanCandidates, fallbackVerdict, formatBest, isRankingIntent, rankProducts } from "./best.js";
 
 const TAVILY_MONTHLY_LIMIT = 1000;
 const TAVILY_WARN_AT = 50;
 const BRAVE_MONTHLY_LIMIT = 1900; // Brave 免费档约 2000 次/月，留余量
 const GOOGLE_DAILY_LIMIT = 95; // Google CSE 免费 100 次/天
 const CACHE_HOURS = 12; // 同一查询的缓存时间
+const BEST_CACHE_DAYS = 7; // /best 排行结果的缓存时间
 
 export default {
   async fetch(request, env, ctx) {
@@ -120,6 +125,7 @@ async function setup(env, webhookUrl) {
   const cmds = await tg(env, "setMyCommands", {
     commands: [
       { command: "deal", description: "找价并评价：产品 [预算]" },
+      { command: "best", description: "品类性价比排行：品类 [预算]" },
       { command: "watch", description: "一句话加入每日关注：产品 [预算]" },
       { command: "search", description: "全网搜索任意关键词" },
       { command: "list", description: "查看关注清单" },
@@ -162,6 +168,7 @@ async function handleUpdate(update, env) {
     // 不带斜杠的普通文字，当作“找价”（和 /deal 一样，可带预算，如 “24寸显示器 ≤100”）
     try {
       const { text, budget } = splitBudget(msg.text.trim());
+      if (isRankingIntent(text)) return await bestSearch(env, sql, chatId, text, budget);
       return await dealSearch(env, sql, chatId, text || msg.text.trim(), budget);
     } catch (e) {
       console.error(e);
@@ -180,6 +187,9 @@ async function handleUpdate(update, env) {
       case "deal":
         if (!arg) return await reply(env, chatId, "用法：/deal 产品 [预算]，例：/deal 24寸办公显示器 ≤100");
         return await deal(env, sql, chatId, arg);
+      case "best":
+        if (!arg) return await reply(env, chatId, "用法：/best 品类 [预算]，例：/best 24寸显示器 ≤150");
+        return await bestSearch(env, sql, chatId, splitBudget(arg).text, splitBudget(arg).budget);
       case "watch":
         return await watchProduct(env, sql, chatId, arg);
       case "web":
@@ -465,7 +475,7 @@ function configuredSources(env) {
 
 // 所有可用来源各搜一次，按链接去重合并；12 小时内相同查询直接用缓存，不耗额度。
 // 全部失败返回 null。返回 { results, used, cached }。
-async function multiSearch(env, sql, query, domains, skip = new Set()) {
+async function multiSearch(env, sql, query, domains, skip = new Set(), maxSources = Infinity) {
   const key = `${query.trim().toLowerCase()}|${domains ? domains.length : "all"}`;
   const [hit] = await sql.query(
     "SELECT results FROM search_cache WHERE cache_key = $1 AND created_at > now() - make_interval(hours => $2)",
@@ -479,6 +489,7 @@ async function multiSearch(env, sql, query, domains, skip = new Set()) {
   const used = [];
   for (const name of configuredSources(env)) {
     if (skip.has(name)) continue;
+    if (used.length >= maxSources) break;
     let res = null;
     try {
       res = await fns[name]();
@@ -717,4 +728,117 @@ async function editSites(env, sql, chatId, arg) {
     [sites.join(",")],
   );
   return reply(env, chatId, `${m[1] === "+" ? "已添加" : "已移除"} ${escapeHtml(domain)}，现在共 ${sites.length} 个站点。`);
+}
+
+// ---------- /best：品类性价比排行 ----------
+
+const PAGE_CHARS = 9000;
+
+async function readPage(url) {
+  try {
+    const r = await fetch("https://r.jina.ai/" + url, { headers: { Accept: "text/plain" }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return "";
+    return (await r.text()).slice(0, PAGE_CHARS);
+  } catch {
+    return "";
+  }
+}
+
+async function geminiCandidates(env, category, pages) {
+  const blocks = pages.map((p, i) => `【资料${i + 1}｜${p.site}】\n${p.text}`).join("\n\n");
+  return geminiCall(
+    env,
+    "下面是几篇评测/榜单资料。用户想买的品类：「" + category + "」。只依据这些资料，挑出被推荐的具体型号（最多 6 个，被多篇资料提到的优先），只输出 JSON：" +
+      '{"models":[{"name":"品牌+完整型号，必须是资料中出现的写法","rating_10":资料里明确给出的评分换算成 0-10 的数字，没有则 null,' +
+      '"specs":"关键参数，中文，30 字内，只写资料里出现的","pros":["最多 3 条优点，中文"],"cons":["最多 3 条缺点，中文"],' +
+      '"sources":["出处站名，如 Rtings，必须是上面资料的站名"],"mentions":被几篇资料提到}]}。' +
+      "严禁编造型号、参数、评分；资料没有的写 null 或空数组；没有出处的型号不要列。\n\n" + blocks,
+    true,
+  );
+}
+
+async function geminiVerdict(env, category, budget, ranked) {
+  const items = ranked.filter((x) => x.value != null).slice(0, 4).map((x) => ({
+    name: x.name, total_eur: x.offer.total, rating_10: x.rating, specs: x.specs, pros: x.pros, cons: x.cons, over_budget: x.over,
+  }));
+  if (!items.length) return null;
+  return geminiCall(
+    env,
+    "你是谨慎的购物顾问。下面是按性价比从高到低排好的型号（JSON，价格含运费，评分来自评测）。用中文写 2–3 句最终推荐：选哪一款、为什么，并说明预算更低或更高时可以改选哪一款。" +
+      "只依据给出的信息，不要编造参数。\n\n" + JSON.stringify({ category, budget_eur: budget, ranked: items }),
+    false,
+  ).then((t) => (t ? t.slice(0, 500) : null));
+}
+
+async function bestSearch(env, sql, chatId, text, budget) {
+  if (!text) return reply(env, chatId, "用法：/best 品类 [预算]，例：/best 24寸显示器 ≤150");
+  const usage = await sourceUsage(sql);
+  const skip = exhaustedSources(env, usage);
+  const configured = configuredSources(env);
+  if (!configured.length || configured.every((n) => skip.has(n))) {
+    return reply(env, chatId, "搜索额度都用完了（Tavily 月度、Brave 月度、Google 当日），额度恢复后自动可用。");
+  }
+
+  const cacheKey = `best|${normalize(text)}|${budget ?? ""}`;
+  const [hit] = await sql.query(
+    "SELECT results FROM search_cache WHERE cache_key = $1 AND created_at > now() - make_interval(days => $2)",
+    [cacheKey, BEST_CACHE_DAYS],
+  );
+  if (hit?.results?.html) {
+    return reply(env, chatId, hit.results.html + `\n<i>${BEST_CACHE_DAYS} 天内的相同排行，使用缓存，未消耗额度。</i>`);
+  }
+
+  await reply(env, chatId, `🔎 正在分析「${escapeHtml(text)}」：找榜单、读评测、比价，大约需要 1 分钟……`);
+  const spec = await geminiProduct(env, text);
+  if (!spec) return reply(env, chatId, "排行需要 Gemini 来读评测，但它现在不可用（未配置或额度用完）。可以先用 /deal 找价。");
+
+  // 1) 找榜单和评测页，读正文
+  const year = new Date().getFullYear();
+  const found = await multiSearch(env, sql, `meilleur ${spec.webQuery} test comparatif ${year}`, null, skip, 2);
+  if (!found?.results.length) return reply(env, chatId, "没有找到评测榜单，换个说法试试。");
+  const pageLinks = found.results.filter((r) => r.url && classifyHost(hostOf(r.url)) !== "shop").slice(0, 3);
+  const picked = (pageLinks.length ? pageLinks : found.results.slice(0, 3)).slice(0, 3);
+  const pages = await Promise.all(
+    picked.map(async (r) => {
+      const body = await readPage(r.url);
+      return { site: siteOf(hostOf(r.url)), url: r.url, text: body || String(r.content || "").slice(0, 2000) };
+    }),
+  );
+  for (const r of found.results.slice(0, 8)) {
+    if (!pages.some((p) => p.url === r.url) && r.content) pages.push({ site: siteOf(hostOf(r.url)), url: r.url, text: String(r.content).slice(0, 800) });
+  }
+  const pageSites = [...new Set(pages.map((p) => p.site))];
+  const links = pages.slice(0, 3).map((p) => `• <a href="${escapeHtml(p.url)}">${escapeHtml(p.site)}</a>`).join("\n");
+
+  // 2) 抽取候选型号、评分、优缺点（只依据资料）
+  const cands = cleanCandidates(await geminiCandidates(env, spec.name, pages));
+  if (!cands.length) {
+    return reply(env, chatId, `没能从评测资料里可靠地抽出型号（资料不足或 Gemini 不可用）。可以直接读这几篇：\n${links}`);
+  }
+
+  // 3) 逐个型号比价（每个只用一个搜索源，控制子请求数）
+  const sites = await getSites(sql);
+  const items = await Promise.all(
+    cands.map(async (c) => {
+      let offer = null;
+      try {
+        const res = await multiSearch(env, sql, `${c.name} prix`, sites, skip, 1);
+        if (res?.results.length) offer = cheapestTotal(evaluateResults(res.results, null).rows, c.name, budget);
+      } catch (e) {
+        console.error("best price", c.name, e);
+      }
+      return { ...c, offer };
+    }),
+  );
+
+  // 4) 打分、点评、输出
+  const ranked = rankProducts(items, budget);
+  const verdict = (await geminiVerdict(env, spec.name, budget, ranked)) || fallbackVerdict(ranked);
+  const html = formatBest(`${spec.name} 性价比排行`, ranked, verdict, pageSites, budget);
+  await sql.query(
+    `INSERT INTO search_cache (cache_key, results) VALUES ($1, $2::jsonb)
+     ON CONFLICT (cache_key) DO UPDATE SET results = $2::jsonb, created_at = now()`,
+    [cacheKey, JSON.stringify({ html })],
+  ).catch(() => {});
+  return reply(env, chatId, html);
 }
