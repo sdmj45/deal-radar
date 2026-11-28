@@ -42,6 +42,9 @@ HEALTHCHECK_URL = os.getenv("HEALTHCHECK_URL", "")  # 留空 = 不发心跳
 
 # ---- 全网补充线索（Dealabs 之外的站点）----
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")  # 留空 = 不做每日全网扫描
+BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "")  # 可选第二搜索源，留空 = 不用
+GOOGLE_CSE_KEY = os.getenv("GOOGLE_CSE_KEY", "")  # 可选第三搜索源（Google Programmable Search）
+GOOGLE_CSE_CX = os.getenv("GOOGLE_CSE_CX", "")
 WEB_SCANS_PER_RUN = int(os.getenv("WEB_SCANS_PER_RUN", "3"))  # 每次运行最多扫几个关注项，0 = 关闭
 WEB_SCAN_INTERVAL_HOURS = int(os.getenv("WEB_SCAN_INTERVAL_HOURS", "12"))  # 同一关注项的最短扫描间隔
 WEB_SCAN_BUDGET = int(os.getenv("WEB_SCAN_BUDGET", "800"))  # 本月搜索总用量超过它就停止扫描（留给手动搜索）
