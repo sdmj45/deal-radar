@@ -58,3 +58,11 @@ jobs:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
           GOOGLE_CSE_KEY: ${{ secrets.GOOGLE_CSE_KEY }}
           GOOGLE_CSE_CX: ${{ secrets.GOOGLE_CSE_CX }}
+      - name: 刷新 Telegram webhook 配置（让内联按钮的回调生效；没配置 WORKER_URL 就跳过）
+        run: |
+          if [ -n "$WORKER_URL" ]; then
+            curl -fsS --retry 3 "$WORKER_URL/setup?key=$WEBHOOK_SECRET" > /dev/null || echo "setup 失败，可手动访问 /setup"
+          fi
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
