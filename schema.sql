@@ -63,6 +63,16 @@ CREATE TABLE IF NOT EXISTS search_cache (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- /deal 每次搜索的最低到手价记录，用来提示“此前最低”
+CREATE TABLE IF NOT EXISTS query_prices (
+    id            BIGSERIAL PRIMARY KEY,
+    query_key     TEXT NOT NULL,
+    best_price    NUMERIC(10,2) NOT NULL,
+    site          TEXT,
+    observed_on   DATE NOT NULL DEFAULT CURRENT_DATE
+);
+CREATE INDEX IF NOT EXISTS query_prices_key_idx ON query_prices (query_key, observed_on);
+
 -- 已经推送过的 Dealabs 之外的网页线索（按链接去重）
 CREATE TABLE IF NOT EXISTS web_leads (
     url           TEXT PRIMARY KEY,

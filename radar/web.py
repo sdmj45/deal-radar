@@ -266,7 +266,7 @@ def recommend(rows: list[dict], max_price: float | None = None) -> str | None:
     return line + "。"
 
 
-def verify_top(rows: list[dict], n: int = 2) -> None:
+def verify_top(rows: list[dict], n: int = 3) -> None:
     """对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费免密钥），补上真实运费并核对摘要价。任何失败静默跳过。"""
     cand = [r for r in rows if r["price"] is not None and r["kind"] in ("shop", "eu") and r["url"]]
     for r in sorted(cand, key=lambda r: r["price"])[:n]:
