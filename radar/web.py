@@ -27,6 +27,14 @@ SHOP_SITES = [
     "samsung.com", "apple.com", "dell.com", "lenovo.com", "hp.com", "asus.com",
     "garmin.com", "bouyguestelecom.fr", "sfr.fr", "orange.fr", "sosh.fr",
 ]
+# 欧盟邻国（德/西/意/荷/比）的主流商家：欧元计价，寄法国要另算运费，售后和保修要自己核实
+EU_SITES = [
+    "amazon.de", "amazon.es", "amazon.it", "amazon.nl", "amazon.com.be", "alternate.de",
+    "notebooksbilliger.de", "mindfactory.de", "caseking.de", "cyberport.de", "computeruniverse.net",
+    "mediamarkt.de", "mediamarkt.es", "mediamarkt.it", "mediamarkt.nl", "mediamarkt.be",
+    "saturn.de", "pccomponentes.com", "coolblue.nl", "coolblue.be", "bol.com", "unieuro.it",
+    "euronics.it", "expert.de",
+]
 # 比价站、社区和科技媒体：能给线索，但要点进去确认真正的卖家
 INFO_SITES = [
     "dealabs.com", "idealo.fr", "lesnumeriques.com", "clubic.com", "frandroid.com",
@@ -34,14 +42,16 @@ INFO_SITES = [
     "touslesprix.com", "bonne-promo.com", "comparez-malin.fr", "montre-cardio-gps.fr",
     "lesmobiles.com", "numerama.com", "generation-nt.com", "journaldugeek.com",
 ]
-DEFAULT_SITES = SHOP_SITES + INFO_SITES
+DEFAULT_SITES = SHOP_SITES + EU_SITES + INFO_SITES
 SCAN_EXCLUDE = {"dealabs.com"}  # 每日推送已经读 Dealabs RSS，全网扫描不再重复
 
 KIND_LABEL = {
     "shop": "可信商家",
+    "eu": "欧盟商家，需加运费并核实售后",
     "info": "比价/资讯站，需点进核实商家",
     "other": "非主流站点，注意核实商家和保修",
 }
+EU_SHIP_EST = 9.99  # 欧盟商家寄法国的运费估算（欧元）；没有逐站运费数据，下单前以结账页为准
 MIN_PRICE = 15  # 低于这个数的多半是配件或运费
 
 # ---------- 价格提取 ----------
@@ -128,6 +138,8 @@ def classify(host: str) -> str:
     site = site_of(host)
     if site in SHOP_SITES:
         return "shop"
+    if site in EU_SITES:
+        return "eu"
     if site in INFO_SITES:
         return "info"
     return "other"
@@ -180,7 +192,36 @@ def evaluate(results: list[dict], max_price: float | None = None) -> tuple[list[
     return rows, "。".join(parts) + "。"
 
 
-def format_leads(heading: str, rows: list[dict], summary: str, limit: int = 5) -> str:
+def recommend(rows: list[dict], max_price: float | None = None) -> str | None:
+    """从带价格的行里选“总价”最低的可信商家：法国商家按商品价，欧盟商家加运费估算。没有可推荐的返回 None。"""
+    cands = []
+    for r in rows:
+        if r["price"] is None or r["kind"] not in ("shop", "eu"):
+            continue
+        if max_price is not None and r["price"] > max_price:
+            continue
+        ship = EU_SHIP_EST if r["kind"] == "eu" else 0.0
+        cands.append((round(r["price"] + ship, 2), r, ship))
+    if not cands:
+        return None
+    cands.sort(key=lambda c: c[0])
+    total, best, ship = cands[0]
+    fr = [c for c in cands if c[1]["kind"] == "shop"]
+    if best["kind"] == "eu":
+        line = (f"首选：{best['site']} 商品 {best['price']:.2f} € + 运费约 {ship:.2f} €（估算）= {total:.2f} €")
+        if fr:
+            line += f"，比法国最低 {fr[0][0]:.2f} €（{fr[0][1]['site']}）省 {fr[0][0] - total:.2f} €"
+        line += "。注意：海外退货、保修和运费请在结账页核实"
+    else:
+        line = f"首选：{best['site']} {total:.2f} €（法国商家）"
+        eu = [c for c in cands if c[1]["kind"] == "eu"]
+        if eu:
+            line += f"；欧盟最低 {eu[0][1]['site']} 含估算运费 {eu[0][0]:.2f} €，没有更便宜"
+    return line + "。"
+
+
+def format_leads(heading: str, rows: list[dict], summary: str, limit: int = 5,
+                 max_price: float | None = None) -> str:
     e = html.escape
     lines = [f"<b>{e(heading)}</b>"]
     for i, r in enumerate(rows[:limit], 1):
@@ -190,6 +231,9 @@ def format_leads(heading: str, rows: list[dict], summary: str, limit: int = 5) -
             f"   {price} · {e(r['site'])} · {e('，'.join(r['tags']))}"
         )
     lines.append(f"评价：{e(summary)}")
+    rec = recommend(rows, max_price)
+    if rec:
+        lines.append(f"🏆 {e(rec)}")
     return "\n".join(lines)
 
 
@@ -221,6 +265,71 @@ def tavily_search(query: str, domains: list[str] | None = None, time_range: str 
         return None
 
 
+def brave_search(query: str, time_range: str | None = None, max_results: int = 10) -> list[dict] | None:
+    """Brave Search（免费档）。不限站点，结果交给 classify 标注可信度；失败返回 None。"""
+    if not config.BRAVE_API_KEY:
+        return None
+    params = {"q": query, "country": "fr", "search_lang": "fr", "count": max_results}
+    if time_range == "week":
+        params["freshness"] = "pw"
+    try:
+        r = requests.get(
+            "https://api.search.brave.com/res/v1/web/search",
+            headers={"X-Subscription-Token": config.BRAVE_API_KEY, "Accept": "application/json"},
+            params=params, timeout=40,
+        )
+        if not r.ok:
+            log.warning("Brave 返回 %s", r.status_code)
+            return None
+        items = (r.json().get("web") or {}).get("results", [])
+        return [{"title": x.get("title"), "url": x.get("url"), "content": x.get("description")} for x in items]
+    except (requests.RequestException, ValueError) as e:
+        log.warning("Brave 请求失败：%s", e)
+        return None
+
+
+def google_search(query: str, time_range: str | None = None, max_results: int = 10) -> list[dict] | None:
+    """Google Programmable Search（免费 100 次/天）。需要 GOOGLE_CSE_KEY 和 GOOGLE_CSE_CX；失败返回 None。"""
+    if not (config.GOOGLE_CSE_KEY and config.GOOGLE_CSE_CX):
+        return None
+    params = {"key": config.GOOGLE_CSE_KEY, "cx": config.GOOGLE_CSE_CX, "q": query,
+              "num": min(max_results, 10), "gl": "fr", "lr": "lang_fr"}
+    if time_range == "week":
+        params["dateRestrict"] = "w1"
+    try:
+        r = requests.get("https://www.googleapis.com/customsearch/v1", params=params, timeout=40)
+        if not r.ok:
+            log.warning("Google CSE 返回 %s", r.status_code)
+            return None
+        return [{"title": x.get("title"), "url": x.get("link"), "content": x.get("snippet")}
+                for x in r.json().get("items", [])]
+    except (requests.RequestException, ValueError) as e:
+        log.warning("Google CSE 请求失败：%s", e)
+        return None
+
+
+def multi_search(query: str, domains: list[str] | None = None, time_range: str | None = None) -> list[dict] | None:
+    """所有已配置的搜索源各搜一次，按链接去重合并。全部失败/都没配置返回 None（调用方据此跳过）。"""
+    merged, seen, ok = [], set(), False
+    for fn in (lambda: tavily_search(query, domains, time_range=time_range),
+               lambda: brave_search(query, time_range),
+               lambda: google_search(query, time_range)):
+        try:
+            res = fn()
+        except Exception as e:  # 任何一个来源出错都不影响其他来源
+            log.warning("搜索源异常：%s", e)
+            res = None
+        if res is None:
+            continue
+        ok = True
+        for x in res:
+            key = (x.get("url") or "").split("#")[0].rstrip("/")
+            if key and key not in seen:
+                seen.add(key)
+                merged.append(x)
+    return merged if ok else None
+
+
 def _worth_showing(row: dict, max_price: float | None, med: float | None) -> bool:
     """有预算：价格不超预算；没预算：不高于同批中位价（同批不足 3 条时不过滤）。"""
     if row["price"] is None:
@@ -236,7 +345,7 @@ def scan(conn, watches, now_label: str = "") -> list[str]:
     节流全靠数据库：同一关注项 WEB_SCAN_INTERVAL_HOURS 小时内只扫一次；本月额度超过 WEB_SCAN_BUDGET 就停，
     给手动 /search 留余量。任何失败都只记日志，不影响 Dealabs 推送。
     """
-    if not config.TAVILY_API_KEY or config.WEB_SCANS_PER_RUN <= 0:
+    if not (config.TAVILY_API_KEY or config.BRAVE_API_KEY or config.GOOGLE_CSE_KEY) or config.WEB_SCANS_PER_RUN <= 0:
         return []
     if db.month_search_used(conn) >= config.WEB_SCAN_BUDGET:
         log.info("本月搜索额度已超过 %d，跳过全网扫描", config.WEB_SCAN_BUDGET)
@@ -251,7 +360,7 @@ def scan(conn, watches, now_label: str = "") -> list[str]:
         tag = f"webscan:{w.id}"
         if db.recent_scan(conn, tag, config.WEB_SCAN_INTERVAL_HOURS):
             continue
-        results = tavily_search(w.web_query, domains, time_range="week")
+        results = multi_search(w.web_query, domains, time_range="week")
         if results is None:
             continue
         done += 1
@@ -265,5 +374,5 @@ def scan(conn, watches, now_label: str = "") -> list[str]:
             continue
         for r in fresh:
             db.record_lead(conn, r["url"], w.id, r["title"], r["price"])
-        blocks.append(format_leads(f"🌐 [{w.name}] 其他网站线索", fresh, summary))
+        blocks.append(format_leads(f"🌐 [{w.name}] 其他网站线索", fresh, summary, max_price=w.max_price))
     return blocks

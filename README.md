@@ -37,6 +37,11 @@ DealRadar 每天 7:17 和 19:17（巴黎时间）扫描 Dealabs 上的热门折�
 
 在 [app.tavily.com](https://app.tavily.com) 注册，复制 API key，记为 **TAVILY_API_KEY**。每月免费 1,000 次。
 
+可选再加搜索源（全部免费档，配了就并行搜索、按链接去重合并，没配自动跳过）：
+- **BRAVE_API_KEY**：[brave.com/search/api](https://brave.com/search/api/) 的免费档（部分地区注册可能要求绑卡，要绑就别用）。
+- **GOOGLE_CSE_KEY + GOOGLE_CSE_CX**：Google Programmable Search（每天免费 100 次），需在控制台建一个“搜索整个网络”的搜索引擎。
+以上密钥都加到 GitHub Secrets 里（每日扫描使用）。
+
 ### 4. 申请 Gemini API（可选，3 分钟）
 
 在 [aistudio.google.com](https://aistudio.google.com) 点 **Get API key**，记为 **GEMINI_API_KEY**。
