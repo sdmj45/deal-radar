@@ -36,9 +36,9 @@ export function cleanCandidates(data, max = 5) {
 // 从比价结果行里取该型号的含运费最低总价；标题/链接里必须出现型号特征词
 const RE_ACCESSORY = /\b(support|bras|pied|housse|coque|film|protection|cable|adaptateur|telecommande|socle|remplacement|dalle|pieces?|zubehor|halterung)\b/;
 
-export function cheapestTotal(rows, model, budget = null) {
+export function offersFor(rows, model, budget = null) {
   const token = modelToken(model);
-  let best = null;
+  const offers = [];
   for (const r of rows) {
     if (r.price == null || !["shop", "eu"].includes(r.kind)) continue;
     if (token && !normalize(`${r.title} ${r.url}`).replace(/ /g, "").includes(token.replace(/ /g, ""))) continue;
@@ -46,10 +46,33 @@ export function cheapestTotal(rows, model, budget = null) {
     const [ship] = shipOf(r);
     if (ship == null) continue;
     const total = Math.round((r.price + ship) * 100) / 100;
-    if (!best || total < best.total) best = { total, price: r.price, ship, site: r.site, url: r.url, kind: r.kind };
+    offers.push({ total, price: r.price, ship, site: r.site, url: r.url, kind: r.kind, over: budget != null && total > budget });
   }
-  if (best && budget != null) best.over = best.total > budget;
-  return best;
+  return offers.sort((a, b) => a.total - b.total);
+}
+
+export const cheapestTotal = (rows, model, budget = null) => offersFor(rows, model, budget)[0] || null;
+
+// 链接是否明确失效（404/410）；403、超时等不算失效（商家常拦截机器人）
+export async function linkDead(url, fetchFn = fetch) {
+  try {
+    const r = await fetchFn(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(6000), headers: { "User-Agent": "Mozilla/5.0" } });
+    return r.status === 404 || r.status === 410;
+  } catch {
+    return false;
+  }
+}
+
+// Gemini 偶尔留着法语原文：找出没有中文的优缺点，供二次翻译
+export const needsTranslation = (s) => !/[㐀-鿿]/.test(s);
+
+export function applyTranslations(items, map) {
+  for (const x of items) for (const k of ["pros", "cons"]) x[k] = x[k].map((t) => map.get(t) || t);
+}
+
+// 模型有时输出 Markdown：**粗体** 转成 Telegram 的 <b>，其余星号去掉
+export function mdToHtml(escaped) {
+  return escaped.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*/g, "").replace(/^作为[^，。]{0,20}(顾问|助手)[，,]\s*/, "");
 }
 
 // 性价比 = 性能分 × (同组中位价 / 总价)^0.7；性能分 = 评测评分 × 10。分数由代码算，不让模型打分
@@ -87,7 +110,7 @@ export function formatBest(heading, ranked, verdict, pageSources, budget = null,
     if (x.cons.length) lines.push(`   👎 ${escapeHtml(x.cons.join("；"))}`);
     lines.push(`   来源：${escapeHtml(x.sources.join("、"))}`);
   });
-  if (verdict) lines.push(`\n✅ ${escapeHtml(verdict)}`);
+  if (verdict) lines.push(`\n✅ ${mdToHtml(escapeHtml(verdict))}`);
   lines.push(`\n<i>性价比 = 评测评分 × (同组中位价 ÷ 含运费总价)^0.7，仅供参考；评分与点评取自：${escapeHtml(pageSources.join("、") || "搜索摘要")}。价格以商家页为准。</i>`);
   return lines.join("\n");
 }
