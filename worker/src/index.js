@@ -81,13 +81,15 @@ async function tg(env, method, body) {
   return r.json();
 }
 
-async function reply(env, chatId, text) {
-  for (const chunk of splitMessage(text)) {
+async function reply(env, chatId, text, markup = null) {
+  const chunks = splitMessage(text);
+  for (const [i, chunk] of chunks.entries()) {
     const res = await tg(env, "sendMessage", {
       chat_id: chatId,
       text: chunk,
       parse_mode: "HTML",
       disable_web_page_preview: true,
+      ...(markup && i === chunks.length - 1 ? { reply_markup: markup } : {}),
     });
     if (res && res.ok === false) {
       // HTML 解析失败等：降级为纯文本重发，保证一定有回复
@@ -112,7 +114,7 @@ async function setup(env, webhookUrl) {
   const hook = await tg(env, "setWebhook", {
     url: webhookUrl,
     secret_token: env.WEBHOOK_SECRET,
-    allowed_updates: ["message"],
+    allowed_updates: ["message", "callback_query"],
     drop_pending_updates: true,
   });
   const cmds = await tg(env, "setMyCommands", {
@@ -136,6 +138,7 @@ async function setup(env, webhookUrl) {
 // ---------- 主处理 ----------
 
 async function handleUpdate(update, env) {
+  if (update.callback_query) return handleCallback(update.callback_query, env);
   const msg = update.message;
   if (!msg || typeof msg.text !== "string") return;
   const chatId = String(msg.chat.id);
@@ -212,6 +215,33 @@ async function handleUpdate(update, env) {
   } catch (e) {
     console.error(e);
     return reply(env, chatId, `出错了：${escapeHtml(e.message || e)}`);
+  }
+}
+
+// 内联按钮：/deal 结果下方的“加入每日关注”
+async function handleCallback(cb, env) {
+  const chatId = String(cb.message?.chat?.id ?? "");
+  const answer = (text) => tg(env, "answerCallbackQuery", { callback_query_id: cb.id, text });
+  if (chatId !== String(env.TELEGRAM_CHAT_ID)) return answer("无权操作");
+  const m = /^w:(\d+)$/.exec(cb.data || "");
+  if (!m) return answer("未知操作");
+  const sql = neon(env.DATABASE_URL);
+  try {
+    const [q] = await sql.query("SELECT query_key, budget::float AS budget FROM query_prices WHERE id = $1", [m[1]]);
+    if (!q) return answer("记录已过期，请重新搜索");
+    const keywords = splitKeywords(q.query_key);
+    if (!keywords.length) return answer("无法生成关键词");
+    const [dup] = await sql.query("SELECT id FROM watchlist WHERE web_query = $1 AND active LIMIT 1", [q.query_key]);
+    if (dup) return answer(`已在关注清单 #${dup.id}`);
+    const [row] = await sql.query(
+      "INSERT INTO watchlist (name, keywords, max_price, web_query) VALUES ($1, $2, $3, $4) RETURNING id",
+      [keywords[0].slice(0, 30), keywords, q.budget, q.query_key],
+    );
+    await answer(`已加入关注 #${row.id}`);
+    return reply(env, chatId, `已加入关注 <b>#${row.id} ${escapeHtml(keywords[0])}</b>${q.budget != null ? `（≤ ${q.budget} €）` : ""}。/list 查看。`);
+  } catch (e) {
+    console.error(e);
+    return answer("出错了，稍后再试");
   }
 }
 
@@ -540,26 +570,28 @@ async function deal(env, sql, chatId, arg) {
 }
 
 // 记录本次最低商品价，并和此前记录对比（可选环节，失败不影响搜索）
-async function priceMemo(sql, query, rows, cached) {
+async function priceMemo(sql, query, rows, cached, budget = null) {
   try {
     const key = query.trim().toLowerCase();
     const cand = rows.filter((r) => r.price != null && ["shop", "eu"].includes(r.kind));
-    if (!cand.length) return "";
+    if (!cand.length) return { text: "", id: null };
     const best = cand.reduce((a, b) => (b.price < a.price ? b : a));
     const [prev] = await sql.query(
       "SELECT best_price::float AS p, observed_on FROM query_prices WHERE query_key = $1 ORDER BY best_price ASC, observed_on DESC LIMIT 1",
       [key],
     );
-    if (!cached) {
-      await sql.query("INSERT INTO query_prices (query_key, best_price, site) VALUES ($1, $2, $3)", [key, best.price, best.site]);
-    }
-    if (!prev) return "";
+    const [ins] = await sql.query(
+      "INSERT INTO query_prices (query_key, best_price, site, budget) VALUES ($1, $2, $3, $4) RETURNING id",
+      [key, best.price, best.site, budget],
+    );
+    if (!prev) return { text: "", id: ins.id };
     const day = new Date(prev.observed_on).toISOString().slice(0, 10);
-    return best.price < prev.p
+    const text = best.price < prev.p
       ? `\n\n📉 比此前记录的最低价 ${prev.p.toFixed(2)} €（${day}）还低。`
       : `\n\n此前记录的最低价：${prev.p.toFixed(2)} €（${day}），现在最低 ${best.price.toFixed(2)} €。`;
+    return { text, id: ins.id };
   } catch (e) {
-    return "";
+    return { text: "", id: null };
   }
 }
 
@@ -600,7 +632,8 @@ async function dealSearch(env, sql, chatId, text, budget) {
   await verifyTop(rows);
   let out = formatLeads(head, rows, summary, 6, budget);
   if (widened) out += "\n\n<i>指定站点里结果太少，已放宽到全网。</i>";
-  out += await priceMemo(sql, query, rows, found.cached);
+  const memo = await priceMemo(sql, query, rows, found.cached, budget);
+  out += memo.text;
   const advice = await geminiAdvice(env, query, budget, rows);
   if (advice) out += `\n\n点评：${escapeHtml(advice)}`;
   out += note;
@@ -609,7 +642,8 @@ async function dealSearch(env, sql, chatId, text, budget) {
     : `\n\n<i>搜索来源：${[...new Set(used)].join("、")}</i>`;
   const left = TAVILY_MONTHLY_LIMIT - usage.tavily - used.filter((n) => n === "tavily").length;
   if (configured.includes("tavily") && left <= TAVILY_WARN_AT) out += `\n<i>本月 Tavily 额度剩余 ${left} 次。</i>`;
-  return reply(env, chatId, out);
+  const markup = memo.id ? { inline_keyboard: [[{ text: "⭐ 加入每日关注", callback_data: `w:${memo.id}` }]] } : null;
+  return reply(env, chatId, out, markup);
 }
 
 async function watchProduct(env, sql, chatId, arg) {

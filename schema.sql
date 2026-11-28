@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS query_prices (
     site          TEXT,
     observed_on   DATE NOT NULL DEFAULT CURRENT_DATE
 );
+ALTER TABLE query_prices ADD COLUMN IF NOT EXISTS budget NUMERIC(10,2);
 CREATE INDEX IF NOT EXISTS query_prices_key_idx ON query_prices (query_key, observed_on);
 
 -- 已经推送过的 Dealabs 之外的网页线索（按链接去重）
