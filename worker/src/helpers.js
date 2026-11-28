@@ -155,6 +155,7 @@ export const SHIP_TABLE = {
   "pccomponentes.com": 9.99, "coolblue.nl": 9.99, "coolblue.be": 9.99, "bol.com": 9.99,
   "unieuro.it": 14.99, "euronics.it": 14.99, "expert.de": 14.99,
 };
+const ALT_COUNT = 3; // 首选之外再列几个备选
 const RISK_NOTE = "海外退货、保修和运费请在结账页核实";
 const MIN_PRICE = 15;
 
@@ -351,7 +352,18 @@ export function recommend(rows, maxPrice = null) {
     const u = unknown.reduce((a, b) => (b.price < a.price ? b : a));
     if (u.price < total) line += `；另有 ${u.site} 商品价 ${u.price.toFixed(2)} €，运费未知，需自行核实`;
   }
-  return line + "。";
+  line += "。";
+  const bestRow = eu.length && (!fr.length || eu[0].total < fr[0].total) ? eu[0].r : fr[0].r;
+  const rest = [...fr, ...eu].filter((c) => c.r !== bestRow).sort((a, b) => a.total - b.total).slice(0, ALT_COUNT);
+  if (rest.length) {
+    line += "\n备选：";
+    rest.forEach((c, i) => {
+      line += c.r.kind === "shop"
+        ? `\n${i + 2}. ${c.r.site} ${c.total.toFixed(2)} €（法国商家）`
+        : `\n${i + 2}. ${c.r.site} 商品 ${c.r.price.toFixed(2)} € + 运费 ${c.ship.toFixed(2)} €（${c.src}）= ${c.total.toFixed(2)} €`;
+    });
+  }
+  return line;
 }
 
 // 对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费），补真实运费并核对摘要价；任何失败静默跳过
