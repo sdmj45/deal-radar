@@ -60,6 +60,7 @@ SHIP_TABLE = {
     "pccomponentes.com": 9.99, "coolblue.nl": 9.99, "coolblue.be": 9.99, "bol.com": 9.99,
     "unieuro.it": 14.99, "euronics.it": 14.99, "expert.de": 14.99,
 }
+ALT_COUNT = 3  # 首选之外再列几个备选
 RISK_NOTE = "海外退货、保修和运费请在结账页核实"
 MIN_PRICE = 15  # 低于这个数的多半是配件或运费
 
@@ -263,7 +264,17 @@ def recommend(rows: list[dict], max_price: float | None = None) -> str | None:
         u = min(unknown, key=lambda x: x["price"])
         if total is not None and u["price"] < total:
             line += f"；另有 {u['site']} 商品价 {u['price']:.2f} €，运费未知，需自行核实"
-    return line + "。"
+    line += "。"
+    best_row = r
+    rest = sorted((c for c in fr + eu if c[1] is not best_row), key=lambda c: c[0])[:ALT_COUNT]
+    if rest:
+        line += "\n备选："
+        for i, (t, rr, sh, sr) in enumerate(rest, 2):
+            if rr["kind"] == "shop":
+                line += f"\n{i}. {rr['site']} {t:.2f} €（法国商家）"
+            else:
+                line += f"\n{i}. {rr['site']} 商品 {rr['price']:.2f} € + 运费 {sh:.2f} €（{sr}）= {t:.2f} €"
+    return line
 
 
 def verify_top(rows: list[dict], n: int = 2) -> None:
