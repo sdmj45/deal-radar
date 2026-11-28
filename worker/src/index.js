@@ -24,6 +24,9 @@ import {
 
 const TAVILY_MONTHLY_LIMIT = 1000;
 const TAVILY_WARN_AT = 50;
+const BRAVE_MONTHLY_LIMIT = 1900; // Brave 免费档约 2000 次/月，留余量
+const GOOGLE_DAILY_LIMIT = 95; // Google CSE 免费 100 次/天
+const CACHE_HOURS = 12; // 同一查询的缓存时间
 
 export default {
   async fetch(request, env, ctx) {
@@ -153,8 +156,14 @@ async function handleUpdate(update, env) {
   if (fresh.length === 0) return; // Telegram 重发的同一条消息
 
   if (!parsed) {
-    // 不带斜杠的普通文字，当作搜索
-    return search(env, sql, chatId, msg.text.trim());
+    // 不带斜杠的普通文字，当作“找价”（和 /deal 一样，可带预算，如 “24寸显示器 ≤100”）
+    try {
+      const { text, budget } = splitBudget(msg.text.trim());
+      return await dealSearch(env, sql, chatId, text || msg.text.trim(), budget);
+    } catch (e) {
+      console.error(e);
+      return reply(env, chatId, `出错了：${escapeHtml(e.message || e)}`);
+    }
   }
   const { cmd, arg } = parsed;
   try {
@@ -209,9 +218,7 @@ async function handleUpdate(update, env) {
 // ---------- 搜索 ----------
 
 async function search(env, sql, chatId, query) {
-  const [{ used }] = await sql.query(
-    "SELECT COALESCE(SUM(credits), 0)::int AS used FROM search_log WHERE created_at >= date_trunc('month', now())",
-  );
+  const { tavily: used } = await sourceUsage(sql);
   if (used >= TAVILY_MONTHLY_LIMIT) {
     return reply(env, chatId, "本月 Tavily 免费额度已用完，下个月 1 日自动恢复。");
   }
@@ -328,9 +335,7 @@ async function status(env, sql, chatId) {
   const [run] = await sql.query(
     "SELECT slot, status, finished_at, fetched, pushed, error FROM runs ORDER BY started_at DESC LIMIT 1",
   );
-  const [{ used }] = await sql.query(
-    "SELECT COALESCE(SUM(credits), 0)::int AS used FROM search_log WHERE created_at >= date_trunc('month', now())",
-  );
+  const usage = await sourceUsage(sql);
   const [paused] = await sql.query("SELECT value FROM settings WHERE key = 'paused'");
   const [{ n }] = await sql.query("SELECT count(*)::int AS n FROM watchlist WHERE active");
   const [{ hist }] = await sql.query("SELECT count(*)::int AS hist FROM price_history");
@@ -343,7 +348,7 @@ async function status(env, sql, chatId) {
       ? `上次运行：${escapeHtml(run.slot)} · ${run.status === "ok" ? "成功" : escapeHtml(run.status)} · ${fmt(run.finished_at)}\n抓取 ${run.fetched} 条，推送 ${run.pushed} 条${run.error ? `\n错误：${escapeHtml(run.error)}` : ""}`
       : "上次运行：还没有记录",
     `关注项：${n} 个 · 价格记录：${hist} 条`,
-    `本月搜索：${used} / ${TAVILY_MONTHLY_LIMIT}`,
+    `本月搜索：Tavily ${usage.tavily} / ${TAVILY_MONTHLY_LIMIT} · Brave ${usage.brave} / ${BRAVE_MONTHLY_LIMIT} · Google 今日 ${usage.google} / ${GOOGLE_DAILY_LIMIT}`,
   ];
   return reply(env, chatId, lines.join("\n"));
 }
@@ -356,8 +361,9 @@ async function getSites(sql) {
   return sites.length ? sites : DEFAULT_SITES;
 }
 
-// 失败返回 null（不记额度）；domains 为 null 时搜全网
-async function tavilyShop(env, sql, query, domains) {
+// 各搜索源：失败返回 null（不记额度）；domains 只对 Tavily 生效，null 时搜全网
+async function tavilySearch(env, query, domains) {
+  if (!env.TAVILY_API_KEY) return null;
   const body = { query, search_depth: "basic", max_results: 8 };
   if (domains) body.include_domains = domains.slice(0, 300);
   const r = await fetch("https://api.tavily.com/search", {
@@ -367,8 +373,100 @@ async function tavilyShop(env, sql, query, domains) {
   });
   if (!r.ok) return null;
   const data = await r.json();
-  await sql.query("INSERT INTO search_log (query, credits) VALUES ($1, 1)", [query]);
   return (data.results || []).map((x) => ({ title: x.title, url: x.url, content: x.content }));
+}
+
+async function braveSearch(env, query) {
+  if (!env.BRAVE_API_KEY) return null;
+  const u = new URL("https://api.search.brave.com/res/v1/web/search");
+  u.search = new URLSearchParams({ q: query, country: "fr", search_lang: "fr", count: "10" }).toString();
+  const r = await fetch(u, { headers: { "X-Subscription-Token": env.BRAVE_API_KEY, accept: "application/json" } });
+  if (!r.ok) return null;
+  const data = await r.json();
+  return ((data.web || {}).results || []).map((x) => ({ title: x.title, url: x.url, content: x.description }));
+}
+
+async function googleSearch(env, query) {
+  if (!env.GOOGLE_CSE_KEY || !env.GOOGLE_CSE_CX) return null;
+  const u = new URL("https://www.googleapis.com/customsearch/v1");
+  u.search = new URLSearchParams({
+    key: env.GOOGLE_CSE_KEY, cx: env.GOOGLE_CSE_CX, q: query, num: "10", gl: "fr", lr: "lang_fr",
+  }).toString();
+  const r = await fetch(u);
+  if (!r.ok) return null;
+  const data = await r.json();
+  return (data.items || []).map((x) => ({ title: x.title, url: x.link, content: x.snippet }));
+}
+
+// 各来源本月/今日用量（按来源分别记账）
+async function sourceUsage(sql) {
+  const rows = await sql.query(
+    `SELECT source, SUM(credits)::int AS m,
+            COALESCE(SUM(credits) FILTER (WHERE created_at >= date_trunc('day', now())), 0)::int AS d
+     FROM search_log WHERE created_at >= date_trunc('month', now()) GROUP BY source`,
+  );
+  const get = (k) => rows.find((r) => r.source === k) || { m: 0, d: 0 };
+  return { tavily: get("tavily").m, brave: get("brave").m, google: get("google").d };
+}
+
+function exhaustedSources(env, usage) {
+  const out = new Set();
+  if (usage.tavily >= TAVILY_MONTHLY_LIMIT) out.add("tavily");
+  if (usage.brave >= BRAVE_MONTHLY_LIMIT) out.add("brave");
+  if (usage.google >= GOOGLE_DAILY_LIMIT) out.add("google");
+  return out;
+}
+
+function configuredSources(env) {
+  const out = [];
+  if (env.TAVILY_API_KEY) out.push("tavily");
+  if (env.BRAVE_API_KEY) out.push("brave");
+  if (env.GOOGLE_CSE_KEY && env.GOOGLE_CSE_CX) out.push("google");
+  return out;
+}
+
+// 所有可用来源各搜一次，按链接去重合并；12 小时内相同查询直接用缓存，不耗额度。
+// 全部失败返回 null。返回 { results, used, cached }。
+async function multiSearch(env, sql, query, domains, skip = new Set()) {
+  const key = `${query.trim().toLowerCase()}|${domains ? domains.length : "all"}`;
+  const [hit] = await sql.query(
+    "SELECT results FROM search_cache WHERE cache_key = $1 AND created_at > now() - make_interval(hours => $2)",
+    [key, CACHE_HOURS],
+  );
+  if (hit) return { results: hit.results, used: [], cached: true };
+
+  const fns = { tavily: () => tavilySearch(env, query, domains), brave: () => braveSearch(env, query), google: () => googleSearch(env, query) };
+  const merged = [];
+  const seen = new Set();
+  const used = [];
+  for (const name of configuredSources(env)) {
+    if (skip.has(name)) continue;
+    let res = null;
+    try {
+      res = await fns[name]();
+    } catch (e) {
+      console.error("search source", name, e);
+    }
+    if (res === null) continue;
+    used.push(name);
+    await sql.query("INSERT INTO search_log (query, credits, source) VALUES ($1, 1, $2)", [query, name]);
+    for (const x of res) {
+      const k = (x.url || "").split("#")[0].replace(/\/+$/, "");
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        merged.push(x);
+      }
+    }
+  }
+  if (!used.length) return null;
+  if (merged.length) {
+    await sql.query(
+      `INSERT INTO search_cache (cache_key, results) VALUES ($1, $2::jsonb)
+       ON CONFLICT (cache_key) DO UPDATE SET results = $2::jsonb, created_at = now()`,
+      [key, JSON.stringify(merged)],
+    );
+  }
+  return { results: merged, used, cached: false };
 }
 
 // Gemini 只是可选环节：没配置、额度用完或输出不合格都返回 null
@@ -430,11 +528,11 @@ async function deal(env, sql, chatId, arg) {
 }
 
 async function dealSearch(env, sql, chatId, text, budget) {
-  const [{ used }] = await sql.query(
-    "SELECT COALESCE(SUM(credits), 0)::int AS used FROM search_log WHERE created_at >= date_trunc('month', now())",
-  );
-  if (used >= TAVILY_MONTHLY_LIMIT) {
-    return reply(env, chatId, "本月 Tavily 免费额度已用完，下个月 1 日自动恢复。");
+  const usage = await sourceUsage(sql);
+  const skip = exhaustedSources(env, usage);
+  const configured = configuredSources(env);
+  if (configured.length && configured.every((n) => skip.has(n))) {
+    return reply(env, chatId, "搜索额度都用完了（Tavily 月度、Brave 月度、Google 当日），额度恢复后自动可用。");
   }
   await tg(env, "sendChatAction", { chat_id: chatId, action: "typing" });
 
@@ -446,16 +544,17 @@ async function dealSearch(env, sql, chatId, text, budget) {
     else note = "\n\n<i>没有可用的 Gemini，中文搜索词在法国站点上效果可能很差，建议改用法语或英文。</i>";
   }
 
-  let results = await tavilyShop(env, sql, query, await getSites(sql));
-  if (results === null) return reply(env, chatId, "搜索失败（Tavily），稍后再试。");
-  let spent = 1;
+  let found = await multiSearch(env, sql, query, await getSites(sql), skip);
+  if (found === null) return reply(env, chatId, "搜索失败（所有搜索源都不可用），稍后再试。");
+  let results = found.results;
   let widened = false;
-  if (results.length < 2 && used + 1 < TAVILY_MONTHLY_LIMIT) {
-    const more = await tavilyShop(env, sql, `${query} prix promo`, null);
-    if (more) {
-      results = more;
+  const used = [...found.used];
+  if (results.length < 2 && !found.cached) {
+    const more = await multiSearch(env, sql, `${query} prix promo`, null, skip);
+    if (more?.results.length) {
+      results = more.results;
       widened = true;
-      spent = 2;
+      used.push(...more.used);
     }
   }
   if (!results.length) return reply(env, chatId, "没有找到结果，换个关键词试试。");
@@ -468,8 +567,11 @@ async function dealSearch(env, sql, chatId, text, budget) {
   const advice = await geminiAdvice(env, query, budget, rows);
   if (advice) out += `\n\n点评：${escapeHtml(advice)}`;
   out += note;
-  const left = TAVILY_MONTHLY_LIMIT - used - spent;
-  if (left <= TAVILY_WARN_AT) out += `\n\n<i>本月搜索额度剩余 ${left} 次。</i>`;
+  out += found.cached
+    ? `\n\n<i>${CACHE_HOURS} 小时内的相同搜索，使用缓存结果，未消耗额度。</i>`
+    : `\n\n<i>搜索来源：${[...new Set(used)].join("、")}</i>`;
+  const left = TAVILY_MONTHLY_LIMIT - usage.tavily - used.filter((n) => n === "tavily").length;
+  if (configured.includes("tavily") && left <= TAVILY_WARN_AT) out += `\n<i>本月 Tavily 额度剩余 ${left} 次。</i>`;
   return reply(env, chatId, out);
 }
 

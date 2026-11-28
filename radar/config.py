@@ -49,6 +49,9 @@ WEB_SCANS_PER_RUN = int(os.getenv("WEB_SCANS_PER_RUN", "3"))  # 每次运行最�
 WEB_SCAN_INTERVAL_HOURS = int(os.getenv("WEB_SCAN_INTERVAL_HOURS", "12"))  # 同一关注项的最短扫描间隔
 WEB_SCAN_BUDGET = int(os.getenv("WEB_SCAN_BUDGET", "800"))  # 本月搜索总用量超过它就停止扫描（留给手动搜索）
 
+BRAVE_MONTHLY_LIMIT = int(os.getenv("BRAVE_MONTHLY_LIMIT", "1900"))  # Brave 免费档约 2000 次/月，留余量
+GOOGLE_DAILY_LIMIT = int(os.getenv("GOOGLE_DAILY_LIMIT", "95"))  # Google CSE 免费 100 次/天
+
 # ---- 评论旧价提取 ----
 COMMENT_LOOKUPS_PER_RUN = int(os.getenv("COMMENT_LOOKUPS_PER_RUN", "6"))  # 0 = 关闭
 JINA_API_KEY = os.getenv("JINA_API_KEY", "")  # 可选；不填也能用（每分钟 20 次）

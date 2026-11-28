@@ -53,6 +53,15 @@ CREATE TABLE IF NOT EXISTS search_log (
     credits       INTEGER NOT NULL DEFAULT 1,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 按搜索源分别记账（tavily / brave / google）；旧记录都算 tavily
+ALTER TABLE search_log ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'tavily';
+
+-- 搜索结果缓存：同一查询短时间内不重复消耗额度
+CREATE TABLE IF NOT EXISTS search_cache (
+    cache_key     TEXT PRIMARY KEY,
+    results       JSONB NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- 已经推送过的 Dealabs 之外的网页线索（按链接去重）
 CREATE TABLE IF NOT EXISTS web_leads (
