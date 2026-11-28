@@ -1,199 +1,334 @@
 {
- "extract": [
-  {
-   "text": "Écran 24\" à 64,99 €",
-   "prices": [
-    64.99
-   ]
-  },
-  {
-   "text": "64€99 chez Cdiscount",
-   "prices": [
-    64.99
-   ]
-  },
-  {
-   "text": "Prix : 1 299,00 € au lieu de 1 499 €",
-   "prices": [
-    1299.0
-   ]
-  },
-  {
-   "text": "Ou paie par mois 30,60 € en 6 mois",
-   "prices": []
-  },
-  {
-   "text": "-20 € de réduction avec le code NOEL",
-   "prices": []
-  },
-  {
-   "text": "PVC: 147,77 € 128,88 €",
-   "prices": [
-    128.88
-   ]
-  },
-  {
-   "text": "Frais de livraison 4,99 € ; prix 89 €",
-   "prices": [
-    89.0
-   ]
-  },
-  {
-   "text": "EUR 79,90 et €59.9",
-   "prices": [
-    79.9,
-    59.9
-   ]
-  },
-  {
-   "text": "à partir de 79 € seulement",
-   "prices": [
-    79.0
-   ]
-  },
-  {
-   "text": "Écran Dell 24 pouces 100 Hz sans prix",
-   "prices": []
-  },
-  {
-   "text": "Support écran 9,99 €",
-   "prices": [
-    9.99
-   ]
-  },
-  {
-   "text": "Offre : 129 euros livré",
-   "prices": [
-    129.0
-   ]
-  }
- ],
- "pick": [
-  {
-   "title": "Moniteur 24 pouces",
-   "content": "Support 9,99 € ... écran à 81,31 € (100,35 € avant)",
-   "price": 81.31
-  },
-  {
-   "title": "Câble HDMI 7,50 €",
-   "content": "",
-   "price": null
-  },
-  {
-   "title": "Dell SE2426H 81,31 €",
-   "content": "dès 92,02 € ailleurs",
-   "price": 81.31
-  }
- ],
- "sites": [
-  {
-   "url": "https://www.boulanger.com/ref/123",
-   "site": "boulanger.com",
-   "kind": "shop"
-  },
-  {
-   "url": "https://m.cdiscount.com/x",
-   "site": "cdiscount.com",
-   "kind": "shop"
-  },
-  {
-   "url": "https://www.dealabs.com/bons-plans/x-1",
-   "site": "dealabs.com",
-   "kind": "info"
-  },
-  {
-   "url": "https://leclaireur.fnac.com/a",
-   "site": "fnac.com",
-   "kind": "shop"
-  },
-  {
-   "url": "https://www.boutique-inconnue.fr/p",
-   "site": "boutique-inconnue.fr",
-   "kind": "other"
-  }
- ],
- "evaluate": [
-  {
-   "max_price": 100,
-   "results": [
+  "extract": [
     {
-     "title": "Moniteur MSI Pro MP252L 24,5\" IPS 100Hz",
-     "url": "https://www.cdiscount.com/a",
-     "content": "Livraison 4,99 €. Prix : 64,99 €"
+      "text": "Écran 24\" à 64,99 €",
+      "prices": [
+        64.99
+      ]
     },
     {
-     "title": "Dell SE2426H 24 pouces IPS 144Hz",
-     "url": "https://www.amazon.fr/b",
-     "content": "81,31 € au lieu de 100,35 €"
+      "text": "64€99 chez Cdiscount",
+      "prices": [
+        64.99
+      ]
     },
     {
-     "title": "Test écran bureautique 24 pouces",
-     "url": "https://www.clubic.com/c",
-     "content": "Notre sélection à partir de 119 €"
+      "text": "Prix : 1 299,00 € au lieu de 1 499 €",
+      "prices": [
+        1299.0
+      ]
     },
     {
-     "title": "Écran 24 pouces gaming",
-     "url": "https://www.boutique-inconnue.fr/d",
-     "content": "139,90 € seulement"
+      "text": "Ou paie par mois 30,60 € en 6 mois",
+      "prices": []
     },
     {
-     "title": "Guide d'achat écrans",
-     "url": "https://www.lesnumeriques.com/e",
-     "content": "Comment choisir sa dalle"
+      "text": "-20 € de réduction avec le code NOEL",
+      "prices": []
+    },
+    {
+      "text": "PVC: 147,77 € 128,88 €",
+      "prices": [
+        128.88
+      ]
+    },
+    {
+      "text": "Frais de livraison 4,99 € ; prix 89 €",
+      "prices": [
+        89.0
+      ]
+    },
+    {
+      "text": "EUR 79,90 et €59.9",
+      "prices": [
+        79.9,
+        59.9
+      ]
+    },
+    {
+      "text": "à partir de 79 € seulement",
+      "prices": [
+        79.0
+      ]
+    },
+    {
+      "text": "Écran Dell 24 pouces 100 Hz sans prix",
+      "prices": []
+    },
+    {
+      "text": "Support écran 9,99 €",
+      "prices": [
+        9.99
+      ]
+    },
+    {
+      "text": "Offre : 129 euros livré",
+      "prices": [
+        129.0
+      ]
     }
-   ],
-   "rows": [
+  ],
+  "pick": [
     {
-     "site": "cdiscount.com",
-     "kind": "shop",
-     "price": 64.99,
-     "tags": [
-      "可信商家",
-      "低于预算",
-      "比同批中位价 100 € 低 35%"
-     ]
+      "title": "Moniteur 24 pouces",
+      "content": "Support 9,99 € ... écran à 81,31 € (100,35 € avant)",
+      "price": 81.31
     },
     {
-     "site": "amazon.fr",
-     "kind": "shop",
-     "price": 81.31,
-     "tags": [
-      "可信商家",
-      "低于预算",
-      "比同批中位价 100 € 低 19%"
-     ]
+      "title": "Câble HDMI 7,50 €",
+      "content": "",
+      "price": null
     },
     {
-     "site": "clubic.com",
-     "kind": "info",
-     "price": 119.0,
-     "tags": [
-      "比价/资讯站，需点进核实商家",
-      "超预算",
-      "高于同批中位价"
-     ]
-    },
-    {
-     "site": "boutique-inconnue.fr",
-     "kind": "other",
-     "price": 139.9,
-     "tags": [
-      "非主流站点，注意核实商家和保修",
-      "超预算",
-      "高于同批中位价"
-     ]
-    },
-    {
-     "site": "lesnumeriques.com",
-     "kind": "info",
-     "price": null,
-     "tags": [
-      "比价/资讯站，需点进核实商家",
-      "摘要里没有价格"
-     ]
+      "title": "Dell SE2426H 81,31 €",
+      "content": "dès 92,02 € ailleurs",
+      "price": 81.31
     }
-   ],
-   "summary": "共 4 条带价格：最低 64.99 €，中位 100 €。相对最划算：cdiscount.com 64.99 €（可信商家）。价格取自搜索摘要，可能是起售价或旧价，下单前以商家页面为准。"
-  }
- ]
+  ],
+  "sites": [
+    {
+      "url": "https://www.boulanger.com/ref/123",
+      "site": "boulanger.com",
+      "kind": "shop"
+    },
+    {
+      "url": "https://m.cdiscount.com/x",
+      "site": "cdiscount.com",
+      "kind": "shop"
+    },
+    {
+      "url": "https://www.dealabs.com/bons-plans/x-1",
+      "site": "dealabs.com",
+      "kind": "info"
+    },
+    {
+      "url": "https://leclaireur.fnac.com/a",
+      "site": "fnac.com",
+      "kind": "shop"
+    },
+    {
+      "url": "https://www.boutique-inconnue.fr/p",
+      "site": "boutique-inconnue.fr",
+      "kind": "other"
+    },
+    {
+      "url": "https://www.amazon.de/dp/1",
+      "site": "amazon.de",
+      "kind": "eu"
+    },
+    {
+      "url": "https://www.mediamarkt.nl/x",
+      "site": "mediamarkt.nl",
+      "kind": "eu"
+    }
+  ],
+  "evaluate": [
+    {
+      "max_price": 100,
+      "results": [
+        {
+          "title": "Moniteur MSI Pro MP252L 24,5\" IPS 100Hz",
+          "url": "https://www.cdiscount.com/a",
+          "content": "Livraison 4,99 €. Prix : 64,99 €"
+        },
+        {
+          "title": "Dell SE2426H 24 pouces IPS 144Hz",
+          "url": "https://www.amazon.fr/b",
+          "content": "81,31 € au lieu de 100,35 €"
+        },
+        {
+          "title": "Test écran bureautique 24 pouces",
+          "url": "https://www.clubic.com/c",
+          "content": "Notre sélection à partir de 119 €"
+        },
+        {
+          "title": "Écran 24 pouces gaming",
+          "url": "https://www.boutique-inconnue.fr/d",
+          "content": "139,90 € seulement"
+        },
+        {
+          "title": "Guide d'achat écrans",
+          "url": "https://www.lesnumeriques.com/e",
+          "content": "Comment choisir sa dalle"
+        }
+      ],
+      "rows": [
+        {
+          "site": "cdiscount.com",
+          "kind": "shop",
+          "price": 64.99,
+          "tags": [
+            "可信商家",
+            "低于预算",
+            "比同批中位价 100 € 低 35%"
+          ]
+        },
+        {
+          "site": "amazon.fr",
+          "kind": "shop",
+          "price": 81.31,
+          "tags": [
+            "可信商家",
+            "低于预算",
+            "比同批中位价 100 € 低 19%"
+          ]
+        },
+        {
+          "site": "clubic.com",
+          "kind": "info",
+          "price": 119.0,
+          "tags": [
+            "比价/资讯站，需点进核实商家",
+            "超预算",
+            "高于同批中位价"
+          ]
+        },
+        {
+          "site": "boutique-inconnue.fr",
+          "kind": "other",
+          "price": 139.9,
+          "tags": [
+            "非主流站点，注意核实商家和保修",
+            "超预算",
+            "高于同批中位价"
+          ]
+        },
+        {
+          "site": "lesnumeriques.com",
+          "kind": "info",
+          "price": null,
+          "tags": [
+            "比价/资讯站，需点进核实商家",
+            "摘要里没有价格"
+          ]
+        }
+      ],
+      "summary": "共 4 条带价格：最低 64.99 €，中位 100 €。相对最划算：cdiscount.com 64.99 €（可信商家）。价格取自搜索摘要，可能是起售价或旧价，下单前以商家页面为准。"
+    }
+  ],
+  "recommend": [
+    {
+      "max_price": null,
+      "rows": [
+        {
+          "site": "cdiscount.com",
+          "kind": "shop",
+          "price": 64.99
+        },
+        {
+          "site": "amazon.de",
+          "kind": "eu",
+          "price": 50.0
+        },
+        {
+          "site": "clubic.com",
+          "kind": "info",
+          "price": 40.0
+        }
+      ],
+      "text": "首选：amazon.de 商品 50.00 € + 运费 5.99 €（商家运费表估算）= 55.99 €，比法国最低 64.99 €（cdiscount.com）省 9.00 €。注意：海外退货、保修和运费请在结账页核实。"
+    },
+    {
+      "max_price": null,
+      "rows": [
+        {
+          "site": "cdiscount.com",
+          "kind": "shop",
+          "price": 64.99
+        },
+        {
+          "site": "amazon.de",
+          "kind": "eu",
+          "price": 62.0
+        }
+      ],
+      "text": "首选：cdiscount.com 64.99 €（法国商家）；国外最低 amazon.de 含运费 67.99 €，没有更便宜。"
+    },
+    {
+      "max_price": null,
+      "rows": [
+        {
+          "site": "cdiscount.com",
+          "kind": "shop",
+          "price": 64.99
+        },
+        {
+          "site": "alternate.de",
+          "kind": "eu",
+          "price": 45.0,
+          "ship": 0.0
+        },
+        {
+          "site": "inconnu.de",
+          "kind": "eu",
+          "price": 30.0
+        }
+      ],
+      "text": "首选：alternate.de 商品 45.00 € + 运费 0.00 €（页面抓取）= 45.00 €，比法国最低 64.99 €（cdiscount.com）省 19.99 €。注意：海外退货、保修和运费请在结账页核实；另有 inconnu.de 商品价 30.00 €，运费未知，需自行核实。"
+    },
+    {
+      "max_price": null,
+      "rows": [
+        {
+          "site": "amazon.de",
+          "kind": "eu",
+          "price": 50.0
+        }
+      ],
+      "text": "首选：amazon.de 商品 50.00 € + 运费 5.99 €（商家运费表估算）= 55.99 €（没有可比的法国报价）。注意：海外退货、保修和运费请在结账页核实。"
+    },
+    {
+      "max_price": 40,
+      "rows": [
+        {
+          "site": "cdiscount.com",
+          "kind": "shop",
+          "price": 64.99
+        },
+        {
+          "site": "amazon.de",
+          "kind": "eu",
+          "price": 50.0
+        }
+      ],
+      "text": null
+    },
+    {
+      "max_price": null,
+      "rows": [
+        {
+          "site": "inconnu.de",
+          "kind": "eu",
+          "price": 30.0
+        }
+      ],
+      "text": null
+    }
+  ],
+  "ship": [
+    {
+      "text": "Livraison gratuite dès 20€",
+      "ship": 0.0
+    },
+    {
+      "text": "Versand: 4,99 € nach Frankreich",
+      "ship": 4.99
+    },
+    {
+      "text": "Frais de port 6,90 €",
+      "ship": 6.9
+    },
+    {
+      "text": "Livraison offerte",
+      "ship": 0.0
+    },
+    {
+      "text": "Description sans rien",
+      "ship": null
+    },
+    {
+      "text": "Versandkosten 120,00 €",
+      "ship": null
+    }
+  ]
 }

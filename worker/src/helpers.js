@@ -124,19 +124,37 @@ export const SHOP_SITES = [
   "samsung.com", "apple.com", "dell.com", "lenovo.com", "hp.com", "asus.com",
   "garmin.com", "bouyguestelecom.fr", "sfr.fr", "orange.fr", "sosh.fr",
 ];
+export const EU_SITES = [
+  "amazon.de", "amazon.es", "amazon.it", "amazon.nl", "amazon.com.be", "alternate.de",
+    "notebooksbilliger.de", "mindfactory.de", "caseking.de", "cyberport.de", "computeruniverse.net",
+    "mediamarkt.de", "mediamarkt.es", "mediamarkt.it", "mediamarkt.nl", "mediamarkt.be",
+    "saturn.de", "pccomponentes.com", "coolblue.nl", "coolblue.be", "bol.com", "unieuro.it",
+    "euronics.it", "expert.de",
+];
 export const INFO_SITES = [
   "dealabs.com", "idealo.fr", "lesnumeriques.com", "clubic.com", "frandroid.com",
   "phonandroid.com", "01net.com", "futura-sciences.com", "lcd-compare.com",
   "touslesprix.com", "bonne-promo.com", "comparez-malin.fr", "montre-cardio-gps.fr",
   "lesmobiles.com", "numerama.com", "generation-nt.com", "journaldugeek.com",
 ];
-export const DEFAULT_SITES = [...SHOP_SITES, ...INFO_SITES];
+export const DEFAULT_SITES = [...SHOP_SITES, ...EU_SITES, ...INFO_SITES];
 
 export const KIND_LABEL = {
   shop: "可信商家",
+  eu: "欧盟商家，需加运费并核实售后",
   info: "比价/资讯站，需点进核实商家",
   other: "非主流站点，注意核实商家和保修",
 };
+// 欧盟商家寄法国的运费（欧元）兜底估算表：页面抓不到运费时才用，下单前以结账页为准（与 radar/web.py 的 SHIP_TABLE 一致）
+export const SHIP_TABLE = {
+  "amazon.de": 5.99, "amazon.es": 5.99, "amazon.it": 5.99, "amazon.nl": 5.99, "amazon.com.be": 5.99,
+  "alternate.de": 14.99, "notebooksbilliger.de": 12.99, "mindfactory.de": 14.99, "caseking.de": 12.99,
+  "cyberport.de": 12.99, "computeruniverse.net": 9.99, "mediamarkt.de": 14.99, "mediamarkt.es": 14.99,
+  "mediamarkt.it": 14.99, "mediamarkt.nl": 14.99, "mediamarkt.be": 14.99, "saturn.de": 14.99,
+  "pccomponentes.com": 9.99, "coolblue.nl": 9.99, "coolblue.be": 9.99, "bol.com": 9.99,
+  "unieuro.it": 14.99, "euronics.it": 14.99, "expert.de": 14.99,
+};
+const RISK_NOTE = "海外退货、保修和运费请在结账页核实";
 const MIN_PRICE = 15;
 
 const SEP = "\\u00a0\\u202f ";
@@ -224,6 +242,7 @@ export function siteOf(host) {
 export function classifyHost(host) {
   const site = siteOf(host);
   if (SHOP_SITES.includes(site)) return "shop";
+  if (EU_SITES.includes(site)) return "eu";
   if (INFO_SITES.includes(site)) return "info";
   return "other";
 }
@@ -278,7 +297,79 @@ export function evaluateResults(results, maxPrice = null) {
   return { rows, summary: parts.join("。") + "。" };
 }
 
-export function formatLeads(heading, rows, summary, limit = 5) {
+const RE_SHIP =
+  /(?:livraison|frais de port|versand|lieferung|envio|spedizione|verzending|shipping|delivery)\W{0,3}(?:[^\d\n]{0,25}?)(?:(gratuit\w*|gratis|kostenlos|free|offert\w*|gratuita)|(\d{1,3}(?:[.,]\d{1,2})?)\s?(?:€|eur))/;
+
+const foldText = (s) => String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// 从商品页文本里找运费：免费返回 0，金额返回金额，找不到返回 null
+export function shipFromText(text) {
+  const m = RE_SHIP.exec(foldText(text));
+  if (!m) return null;
+  if (m[1]) return 0;
+  const v = parseFloat(m[2].replace(",", "."));
+  return v <= 60 ? v : null;
+}
+
+function shipOf(r) {
+  if (r.ship != null) return [r.ship, "页面抓取"];
+  if (r.kind === "shop") return [0, ""];
+  if (r.site in SHIP_TABLE) return [SHIP_TABLE[r.site], "商家运费表估算"];
+  return [null, "运费未知"];
+}
+
+// 比“商品价 + 寄法国运费”总价：只有外国商家总价低于法国最低价才推荐外国商家
+export function recommend(rows, maxPrice = null) {
+  const fr = [], eu = [], unknown = [];
+  for (const r of rows) {
+    if (r.price == null || !["shop", "eu"].includes(r.kind)) continue;
+    if (maxPrice != null && r.price > maxPrice) continue;
+    const [ship, src] = shipOf(r);
+    if (ship == null) { unknown.push(r); continue; }
+    (r.kind === "shop" ? fr : eu).push({ total: Math.round((r.price + ship) * 100) / 100, r, ship, src });
+  }
+  fr.sort((a, b) => a.total - b.total);
+  eu.sort((a, b) => a.total - b.total);
+  if (!fr.length && !eu.length) return null;
+  let line, total;
+  if (eu.length && (!fr.length || eu[0].total < fr[0].total)) {
+    const c = eu[0];
+    total = c.total;
+    line = `首选：${c.r.site} 商品 ${c.r.price.toFixed(2)} € + 运费 ${c.ship.toFixed(2)} €（${c.src}）= ${total.toFixed(2)} €`;
+    line += fr.length
+      ? `，比法国最低 ${fr[0].total.toFixed(2)} €（${fr[0].r.site}）省 ${(fr[0].total - total).toFixed(2)} €`
+      : "（没有可比的法国报价）";
+    line += `。注意：${RISK_NOTE}`;
+  } else {
+    const c = fr[0];
+    total = c.total;
+    line = `首选：${c.r.site} ${total.toFixed(2)} €（法国商家）`;
+    if (eu.length) line += `；国外最低 ${eu[0].r.site} 含运费 ${eu[0].total.toFixed(2)} €，没有更便宜`;
+  }
+  if (unknown.length) {
+    const u = unknown.reduce((a, b) => (b.price < a.price ? b : a));
+    if (u.price < total) line += `；另有 ${u.site} 商品价 ${u.price.toFixed(2)} €，运费未知，需自行核实`;
+  }
+  return line + "。";
+}
+
+// 对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费），补真实运费并核对摘要价；任何失败静默跳过
+export async function verifyTop(rows, fetchFn = fetch, n = 2) {
+  const cand = rows.filter((r) => r.price != null && ["shop", "eu"].includes(r.kind) && r.url)
+    .sort((a, b) => a.price - b.price).slice(0, n);
+  await Promise.all(cand.map(async (r) => {
+    try {
+      const resp = await fetchFn("https://r.jina.ai/" + r.url, { headers: { Accept: "text/plain" }, signal: AbortSignal.timeout(15000) });
+      if (!resp.ok) return;
+      const text = (await resp.text()).slice(0, 60000);
+      const ship = shipFromText(text);
+      if (ship != null) r.ship = ship;
+      r.tags.push(extractPrices(text).includes(r.price) ? "页面已核实价格" : "页面未见该价格，以商家页为准");
+    } catch (e) { /* 可选环节 */ }
+  }));
+}
+
+export function formatLeads(heading, rows, summary, limit = 5, maxPrice = null) {
   const lines = [`<b>${escapeHtml(heading)}</b>`];
   rows.slice(0, limit).forEach((r, i) => {
     const price = r.price != null ? `${r.price.toFixed(2)} €` : "无价格";
@@ -288,6 +379,8 @@ export function formatLeads(heading, rows, summary, limit = 5) {
     );
   });
   lines.push(`评价：${escapeHtml(summary)}`);
+  const rec = recommend(rows, maxPrice);
+  if (rec) lines.push(`🏆 ${escapeHtml(rec)}`);
   return lines.join("\n");
 }
 

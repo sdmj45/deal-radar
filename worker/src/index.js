@@ -8,6 +8,7 @@ import {
   dealabsFeedUrl,
   escapeHtml,
   evaluateResults,
+  verifyTop,
   formatLeads,
   formatSearch,
   hasCjk,
@@ -461,7 +462,8 @@ async function dealSearch(env, sql, chatId, text, budget) {
 
   const { rows, summary } = evaluateResults(results, budget);
   const head = `🛒 ${query}${budget != null ? `（预算 ≤ ${budget} €）` : ""}`;
-  let out = formatLeads(head, rows, summary, 6);
+  await verifyTop(rows);
+  let out = formatLeads(head, rows, summary, 6, budget);
   if (widened) out += "\n\n<i>指定站点里结果太少，已放宽到全网。</i>";
   const advice = await geminiAdvice(env, query, budget, rows);
   if (advice) out += `\n\n点评：${escapeHtml(advice)}`;
