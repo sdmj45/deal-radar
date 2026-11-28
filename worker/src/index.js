@@ -24,7 +24,7 @@ import {
   splitKeywords,
   splitMessage,
 } from "./helpers.js";
-import { cheapestTotal, cleanCandidates, fallbackVerdict, formatBest, isRankingIntent, rankProducts } from "./best.js";
+import { applyTranslations, cleanCandidates, fallbackVerdict, formatBest, isRankingIntent, linkDead, needsTranslation, offersFor, rankProducts } from "./best.js";
 
 const TAVILY_MONTHLY_LIMIT = 1000;
 const TAVILY_WARN_AT = 50;
@@ -750,7 +750,7 @@ async function geminiCandidates(env, category, pages) {
     env,
     "下面是几篇评测/榜单资料。用户想买的品类：「" + category + "」。只依据这些资料，挑出被推荐的具体型号（最多 6 个，被多篇资料提到的优先），只输出 JSON：" +
       '{"models":[{"name":"品牌+完整型号，必须是资料中出现的写法","rating_10":资料里明确给出的评分换算成 0-10 的数字，没有则 null,' +
-      '"specs":"关键参数，中文，30 字内，只写资料里出现的","pros":["最多 3 条优点，中文"],"cons":["最多 3 条缺点，中文"],' +
+      '"specs":"关键参数，简体中文，30 字内，只写资料里出现的","pros":["最多 3 条优点，必须翻译成简体中文，不要保留法语原文"],"cons":["最多 3 条缺点，必须翻译成简体中文"],' +
       '"sources":["出处站名，如 Rtings，必须是上面资料的站名"],"mentions":被几篇资料提到}]}。' +
       "严禁编造型号、参数、评分；资料没有的写 null 或空数组；没有出处的型号不要列。\n\n" + blocks,
     true,
@@ -765,7 +765,7 @@ async function geminiVerdict(env, category, budget, ranked) {
   return geminiCall(
     env,
     "你是谨慎的购物顾问。下面是按性价比从高到低排好的型号（JSON，价格含运费，评分来自评测）。用中文写 2–3 句最终推荐：选哪一款、为什么，并说明预算更低或更高时可以改选哪一款。" +
-      "只依据给出的信息，不要编造参数。\n\n" + JSON.stringify({ category, budget_eur: budget, ranked: items }),
+      "直接给结论，不要自我介绍，不要使用 Markdown 符号（如 **）。只依据给出的信息，不要编造参数。\n\n" + JSON.stringify({ category, budget_eur: budget, ranked: items }),
     false,
   ).then((t) => (t ? t.slice(0, 500) : null));
 }
@@ -823,7 +823,12 @@ async function bestSearch(env, sql, chatId, text, budget) {
       let offer = null;
       try {
         const res = await multiSearch(env, sql, `${c.name} prix`, sites, skip, 1);
-        if (res?.results.length) offer = cheapestTotal(evaluateResults(res.results, null).rows, c.name, budget);
+        if (res?.results.length) {
+          const offers = offersFor(evaluateResults(res.results, null).rows, c.name, budget);
+          for (const o of offers.slice(0, 2)) {
+            if (!(await linkDead(o.url))) { offer = o; break; } // 跳过明确失效（404/410）的链接
+          }
+        }
       } catch (e) {
         console.error("best price", c.name, e);
       }
@@ -831,7 +836,12 @@ async function bestSearch(env, sql, chatId, text, budget) {
     }),
   );
 
-  // 4) 打分、点评、输出
+  // 4) 打分、点评、输出（优缺点若仍是外文，统一再翻译一次）
+  const foreign = [...new Set(items.flatMap((x) => [...x.pros, ...x.cons]).filter(needsTranslation))];
+  if (foreign.length) {
+    const tr = await geminiCall(env, "把下面 JSON 数组里的每条短语翻译成简体中文，保持顺序和条数，只输出 JSON 字符串数组：" + JSON.stringify(foreign), true);
+    if (Array.isArray(tr) && tr.length === foreign.length) applyTranslations(items, new Map(foreign.map((f, i) => [f, String(tr[i])])));
+  }
   const ranked = rankProducts(items, budget);
   const verdict = (await geminiVerdict(env, spec.name, budget, ranked)) || fallbackVerdict(ranked);
   const html = formatBest(`${spec.name} 性价比排行`, ranked, verdict, pageSites, budget);
