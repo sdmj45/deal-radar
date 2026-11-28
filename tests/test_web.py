@@ -61,6 +61,7 @@ def test_site_lists_match_worker():
 
     assert js_list("SHOP_SITES") == web.SHOP_SITES
     assert js_list("INFO_SITES") == web.INFO_SITES
+    assert js_list("EU_SITES") == web.EU_SITES
 
 
 def test_match_watch_prefers_more_specific():
@@ -155,6 +156,8 @@ def test_scan_respects_budget_and_max_price(conn, monkeypatch):
 def test_scan_failure_is_silent_and_not_charged(conn, monkeypatch):
     c, db = conn
     monkeypatch.setattr(web, "tavily_search", lambda *a, **k: None)  # Tavily 失败
+    monkeypatch.setattr(web, "brave_search", lambda *a, **k: None)
+    monkeypatch.setattr(web, "google_search", lambda *a, **k: None)
     assert web.scan(c, [w for w in db.load_watches(c) if w.web_query]) == []
     assert c.execute("SELECT count(*) FROM search_log").fetchone()[0] == 0
 
@@ -186,3 +189,23 @@ def test_load_watches_works_before_schema_upgrade(conn):
         c.execute("UPDATE watchlist SET web_query = 'ecran pc 24 pouces promo' WHERE name = '显示器'")
         c.execute("UPDATE watchlist SET web_query = 'smartphone promo' WHERE name = '手机'")
         c.execute("UPDATE watchlist SET web_query = 'montre connectee promo' WHERE name = '手表'")
+
+
+def test_multi_search_merges_and_dedupes(monkeypatch):
+    a = [{"title": "A", "url": "https://x.fr/a/", "content": "10 €"}]
+    b = [{"title": "A2", "url": "https://x.fr/a", "content": "10 €"}, {"title": "B", "url": "https://y.fr/b", "content": ""}]
+    monkeypatch.setattr(web, "tavily_search", lambda *x, **k: a)
+    monkeypatch.setattr(web, "brave_search", lambda *x, **k: b)
+    monkeypatch.setattr(web, "google_search", lambda *x, **k: None)
+    assert [r["url"] for r in web.multi_search("q")] == ["https://x.fr/a/", "https://y.fr/b"]
+
+
+def test_multi_search_all_fail_returns_none(monkeypatch):
+    for n in ("tavily_search", "brave_search", "google_search"):
+        monkeypatch.setattr(web, n, lambda *x, **k: None)
+    assert web.multi_search("q") is None
+
+
+def test_recommend_matches_shared_cases():
+    for c in CASES["recommend"]:
+        assert web.recommend(c["rows"], c["max_price"]) == c["text"]

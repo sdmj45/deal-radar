@@ -110,6 +110,16 @@
    "url": "https://www.boutique-inconnue.fr/p",
    "site": "boutique-inconnue.fr",
    "kind": "other"
+  },
+  {
+   "url": "https://www.amazon.de/dp/1",
+   "site": "amazon.de",
+   "kind": "eu"
+  },
+  {
+   "url": "https://www.mediamarkt.nl/x",
+   "site": "mediamarkt.nl",
+   "kind": "eu"
   }
  ],
  "evaluate": [
@@ -194,6 +204,56 @@
     }
    ],
    "summary": "共 4 条带价格：最低 64.99 €，中位 100 €。相对最划算：cdiscount.com 64.99 €（可信商家）。价格取自搜索摘要，可能是起售价或旧价，下单前以商家页面为准。"
+  }
+ ],
+ "recommend": [
+  {
+   "max_price": null,
+   "rows": [
+    {
+     "site": "cdiscount.com",
+     "kind": "shop",
+     "price": 64.99
+    },
+    {
+     "site": "amazon.de",
+     "kind": "eu",
+     "price": 50.0
+    },
+    {
+     "site": "clubic.com",
+     "kind": "info",
+     "price": 40.0
+    }
+   ],
+   "text": "首选：amazon.de 商品 50.00 € + 运费约 9.99 €（估算）= 59.99 €，比法国最低 64.99 €（cdiscount.com）省 5.00 €。注意：海外退货、保修和运费请在结账页核实。"
+  },
+  {
+   "max_price": null,
+   "rows": [
+    {
+     "site": "cdiscount.com",
+     "kind": "shop",
+     "price": 64.99
+    },
+    {
+     "site": "amazon.de",
+     "kind": "eu",
+     "price": 58.0
+    }
+   ],
+   "text": "首选：cdiscount.com 64.99 €（法国商家）；欧盟最低 amazon.de 含估算运费 67.99 €，没有更便宜。"
+  },
+  {
+   "max_price": 10,
+   "rows": [
+    {
+     "site": "cdiscount.com",
+     "kind": "shop",
+     "price": 64.99
+    }
+   ],
+   "text": null
   }
  ]
 }

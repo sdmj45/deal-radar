@@ -124,19 +124,28 @@ export const SHOP_SITES = [
   "samsung.com", "apple.com", "dell.com", "lenovo.com", "hp.com", "asus.com",
   "garmin.com", "bouyguestelecom.fr", "sfr.fr", "orange.fr", "sosh.fr",
 ];
+export const EU_SITES = [
+  "amazon.de", "amazon.es", "amazon.it", "amazon.nl", "amazon.com.be", "alternate.de",
+    "notebooksbilliger.de", "mindfactory.de", "caseking.de", "cyberport.de", "computeruniverse.net",
+    "mediamarkt.de", "mediamarkt.es", "mediamarkt.it", "mediamarkt.nl", "mediamarkt.be",
+    "saturn.de", "pccomponentes.com", "coolblue.nl", "coolblue.be", "bol.com", "unieuro.it",
+    "euronics.it", "expert.de",
+];
 export const INFO_SITES = [
   "dealabs.com", "idealo.fr", "lesnumeriques.com", "clubic.com", "frandroid.com",
   "phonandroid.com", "01net.com", "futura-sciences.com", "lcd-compare.com",
   "touslesprix.com", "bonne-promo.com", "comparez-malin.fr", "montre-cardio-gps.fr",
   "lesmobiles.com", "numerama.com", "generation-nt.com", "journaldugeek.com",
 ];
-export const DEFAULT_SITES = [...SHOP_SITES, ...INFO_SITES];
+export const DEFAULT_SITES = [...SHOP_SITES, ...EU_SITES, ...INFO_SITES];
 
 export const KIND_LABEL = {
   shop: "可信商家",
+  eu: "欧盟商家，需加运费并核实售后",
   info: "比价/资讯站，需点进核实商家",
   other: "非主流站点，注意核实商家和保修",
 };
+const EU_SHIP_EST = 9.99; // 欧盟商家寄法国的运费估算；没有逐站运费数据，下单前以结账页为准
 const MIN_PRICE = 15;
 
 const SEP = "\\u00a0\\u202f ";
@@ -224,6 +233,7 @@ export function siteOf(host) {
 export function classifyHost(host) {
   const site = siteOf(host);
   if (SHOP_SITES.includes(site)) return "shop";
+  if (EU_SITES.includes(site)) return "eu";
   if (INFO_SITES.includes(site)) return "info";
   return "other";
 }
@@ -278,7 +288,32 @@ export function evaluateResults(results, maxPrice = null) {
   return { rows, summary: parts.join("。") + "。" };
 }
 
-export function formatLeads(heading, rows, summary, limit = 5) {
+export function recommend(rows, maxPrice = null) {
+  const cands = [];
+  for (const r of rows) {
+    if (r.price == null || !["shop", "eu"].includes(r.kind)) continue;
+    if (maxPrice != null && r.price > maxPrice) continue;
+    const ship = r.kind === "eu" ? EU_SHIP_EST : 0;
+    cands.push({ total: Math.round((r.price + ship) * 100) / 100, r, ship });
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => a.total - b.total);
+  const { total, r: best, ship } = cands[0];
+  const fr = cands.filter((c) => c.r.kind === "shop");
+  let line;
+  if (best.kind === "eu") {
+    line = `首选：${best.site} 商品 ${best.price.toFixed(2)} € + 运费约 ${ship.toFixed(2)} €（估算）= ${total.toFixed(2)} €`;
+    if (fr.length) line += `，比法国最低 ${fr[0].total.toFixed(2)} €（${fr[0].r.site}）省 ${(fr[0].total - total).toFixed(2)} €`;
+    line += "。注意：海外退货、保修和运费请在结账页核实";
+  } else {
+    line = `首选：${best.site} ${total.toFixed(2)} €（法国商家）`;
+    const eu = cands.filter((c) => c.r.kind === "eu");
+    if (eu.length) line += `；欧盟最低 ${eu[0].r.site} 含估算运费 ${eu[0].total.toFixed(2)} €，没有更便宜`;
+  }
+  return line + "。";
+}
+
+export function formatLeads(heading, rows, summary, limit = 5, maxPrice = null) {
   const lines = [`<b>${escapeHtml(heading)}</b>`];
   rows.slice(0, limit).forEach((r, i) => {
     const price = r.price != null ? `${r.price.toFixed(2)} €` : "无价格";
@@ -288,6 +323,8 @@ export function formatLeads(heading, rows, summary, limit = 5) {
     );
   });
   lines.push(`评价：${escapeHtml(summary)}`);
+  const rec = recommend(rows, maxPrice);
+  if (rec) lines.push(`🏆 ${escapeHtml(rec)}`);
   return lines.join("\n");
 }
 
