@@ -53,6 +53,26 @@ CREATE TABLE IF NOT EXISTS search_log (
     credits       INTEGER NOT NULL DEFAULT 1,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 按搜索源分别记账（tavily / brave / google）；旧记录都算 tavily
+ALTER TABLE search_log ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'tavily';
+
+-- 搜索结果缓存：同一查询短时间内不重复消耗额度
+CREATE TABLE IF NOT EXISTS search_cache (
+    cache_key     TEXT PRIMARY KEY,
+    results       JSONB NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- /deal 每次搜索的最低到手价记录，用来提示“此前最低”
+CREATE TABLE IF NOT EXISTS query_prices (
+    id            BIGSERIAL PRIMARY KEY,
+    query_key     TEXT NOT NULL,
+    best_price    NUMERIC(10,2) NOT NULL,
+    site          TEXT,
+    observed_on   DATE NOT NULL DEFAULT CURRENT_DATE
+);
+ALTER TABLE query_prices ADD COLUMN IF NOT EXISTS budget NUMERIC(10,2);
+CREATE INDEX IF NOT EXISTS query_prices_key_idx ON query_prices (query_key, observed_on);
 
 -- 已经推送过的 Dealabs 之外的网页线索（按链接去重）
 CREATE TABLE IF NOT EXISTS web_leads (

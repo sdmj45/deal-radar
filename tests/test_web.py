@@ -222,3 +222,12 @@ def test_ship_table_matches_worker():
     table = {k: float(v) for k, v in re.findall(r'"([^"]+)":\s*([\d.]+)', body)}
     assert table == web.SHIP_TABLE
     assert set(web.SHIP_TABLE) == set(web.EU_SITES)
+
+
+def test_multi_search_skip_and_used(monkeypatch):
+    monkeypatch.setattr(web, "tavily_search", lambda *a, **k: [{"title": "a", "url": "https://x.fr/a"}])
+    monkeypatch.setattr(web, "brave_search", lambda *a, **k: [{"title": "b", "url": "https://y.fr/b"}])
+    monkeypatch.setattr(web, "google_search", lambda *a, **k: None)
+    used = []
+    res = web.multi_search("q", skip={"brave"}, used=used)
+    assert [r["url"] for r in res] == ["https://x.fr/a"] and used == ["tavily"]
