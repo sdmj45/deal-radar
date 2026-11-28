@@ -355,7 +355,7 @@ export function recommend(rows, maxPrice = null) {
 }
 
 // 对价格最低的前 n 个可信商家线索抓商品页（Jina Reader，免费），补真实运费并核对摘要价；任何失败静默跳过
-export async function verifyTop(rows, fetchFn = fetch, n = 2) {
+export async function verifyTop(rows, fetchFn = fetch, n = 3) {
   const cand = rows.filter((r) => r.price != null && ["shop", "eu"].includes(r.kind) && r.url)
     .sort((a, b) => a.price - b.price).slice(0, n);
   await Promise.all(cand.map(async (r) => {

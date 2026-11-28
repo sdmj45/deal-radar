@@ -341,6 +341,13 @@ async function status(env, sql, chatId) {
   const [{ hist }] = await sql.query("SELECT count(*)::int AS hist FROM price_history");
   const fmt = (d) =>
     d ? new Date(d).toLocaleString("zh-CN", { timeZone: "Europe/Paris", hour12: false }) : "—";
+  let fails = "";
+  try {
+    const f = await sql.query(
+      "SELECT replace(source, '_fail', '') AS s, count(*)::int AS n FROM search_log WHERE source LIKE '%\\_fail' AND created_at > now() - interval '7 days' GROUP BY 1 ORDER BY 1",
+    );
+    if (f.length) fails = `近 7 天搜索失败：${f.map((x) => `${x.s} ${x.n} 次`).join("，")}`;
+  } catch (e) { /* 可选 */ }
   const lines = [
     "<b>DealRadar 状态</b>",
     `每日推送：${paused?.value === "true" ? "已暂停" : "运行中"}`,
@@ -349,6 +356,7 @@ async function status(env, sql, chatId) {
       : "上次运行：还没有记录",
     `关注项：${n} 个 · 价格记录：${hist} 条`,
     `本月搜索：Tavily ${usage.tavily} / ${TAVILY_MONTHLY_LIMIT} · Brave ${usage.brave} / ${BRAVE_MONTHLY_LIMIT} · Google 今日 ${usage.google} / ${GOOGLE_DAILY_LIMIT}`,
+    ...(fails ? [fails] : []),
   ];
   return reply(env, chatId, lines.join("\n"));
 }
@@ -447,7 +455,11 @@ async function multiSearch(env, sql, query, domains, skip = new Set()) {
     } catch (e) {
       console.error("search source", name, e);
     }
-    if (res === null) continue;
+    if (res === null) {
+      // 失败记一笔（不耗额度），/status 里按来源汇总
+      await sql.query("INSERT INTO search_log (query, credits, source) VALUES ($1, 0, $2)", [query, `${name}_fail`]).catch(() => {});
+      continue;
+    }
     used.push(name);
     await sql.query("INSERT INTO search_log (query, credits, source) VALUES ($1, 1, $2)", [query, name]);
     for (const x of res) {
@@ -527,6 +539,30 @@ async function deal(env, sql, chatId, arg) {
   return dealSearch(env, sql, chatId, text, budget);
 }
 
+// 记录本次最低商品价，并和此前记录对比（可选环节，失败不影响搜索）
+async function priceMemo(sql, query, rows, cached) {
+  try {
+    const key = query.trim().toLowerCase();
+    const cand = rows.filter((r) => r.price != null && ["shop", "eu"].includes(r.kind));
+    if (!cand.length) return "";
+    const best = cand.reduce((a, b) => (b.price < a.price ? b : a));
+    const [prev] = await sql.query(
+      "SELECT best_price::float AS p, observed_on FROM query_prices WHERE query_key = $1 ORDER BY best_price ASC, observed_on DESC LIMIT 1",
+      [key],
+    );
+    if (!cached) {
+      await sql.query("INSERT INTO query_prices (query_key, best_price, site) VALUES ($1, $2, $3)", [key, best.price, best.site]);
+    }
+    if (!prev) return "";
+    const day = new Date(prev.observed_on).toISOString().slice(0, 10);
+    return best.price < prev.p
+      ? `\n\n📉 比此前记录的最低价 ${prev.p.toFixed(2)} €（${day}）还低。`
+      : `\n\n此前记录的最低价：${prev.p.toFixed(2)} €（${day}），现在最低 ${best.price.toFixed(2)} €。`;
+  } catch (e) {
+    return "";
+  }
+}
+
 async function dealSearch(env, sql, chatId, text, budget) {
   const usage = await sourceUsage(sql);
   const skip = exhaustedSources(env, usage);
@@ -564,6 +600,7 @@ async function dealSearch(env, sql, chatId, text, budget) {
   await verifyTop(rows);
   let out = formatLeads(head, rows, summary, 6, budget);
   if (widened) out += "\n\n<i>指定站点里结果太少，已放宽到全网。</i>";
+  out += await priceMemo(sql, query, rows, found.cached);
   const advice = await geminiAdvice(env, query, budget, rows);
   if (advice) out += `\n\n点评：${escapeHtml(advice)}`;
   out += note;
