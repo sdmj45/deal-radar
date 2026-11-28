@@ -80,3 +80,15 @@ test("offersFor sorts offers; linkDead only on 404/410", async () => {
   assert.equal(await linkDead("u", async () => ({ status: 403 })), false);
   assert.equal(await linkDead("u", async () => { throw new Error("x"); }), false);
 });
+
+test("链接必须是完整 URL；来源文字不紧贴中文冒号", async () => {
+  const { safeHref } = await import("../src/best.js");
+  assert.equal(safeHref("futura-sciences.com"), null);
+  assert.equal(safeHref("：futura-sciences.com"), null);
+  assert.ok(safeHref("https://a.fr/x?y=1&z=2"));
+  const mk = (url) => ({ name: "A", rating: 8, offer: { total: 200, url, site: "s.fr", kind: "shop" }, specs: "", pros: [], cons: [], sources: ["futura-sciences.com", "rtings.com"] });
+  const out = formatBest("x", rankProducts([mk("s.fr/p")]), "", ["lesnumeriques.com"]);
+  assert.ok(!out.includes("<a href"));
+  assert.ok(out.includes("来源： futura-sciences.com · rtings.com"));
+  assert.ok(formatBest("x", rankProducts([mk("https://s.fr/p")]), "", []).includes('<a href="https://s.fr/p">'));
+});
