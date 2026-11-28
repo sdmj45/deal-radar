@@ -24,7 +24,7 @@ import {
   splitKeywords,
   splitMessage,
 } from "./helpers.js";
-import { applyTranslations, cleanCandidates, fallbackVerdict, formatBest, isRankingIntent, linkDead, needsTranslation, offersFor, rankProducts } from "./best.js";
+import { applyTranslations, cleanCandidates, fallbackVerdict, formatBest, isRankingIntent, linkDead, needsTranslation, offersFor, rankProducts, safeHref } from "./best.js";
 
 const TAVILY_MONTHLY_LIMIT = 1000;
 const TAVILY_WARN_AT = 50;
@@ -779,7 +779,7 @@ async function bestSearch(env, sql, chatId, text, budget) {
     return reply(env, chatId, "搜索额度都用完了（Tavily 月度、Brave 月度、Google 当日），额度恢复后自动可用。");
   }
 
-  const cacheKey = `best|${normalize(text)}|${budget ?? ""}`;
+  const cacheKey = `best2|${normalize(text)}|${budget ?? ""}`;
   const [hit] = await sql.query(
     "SELECT results FROM search_cache WHERE cache_key = $1 AND created_at > now() - make_interval(days => $2)",
     [cacheKey, BEST_CACHE_DAYS],
@@ -808,7 +808,7 @@ async function bestSearch(env, sql, chatId, text, budget) {
     if (!pages.some((p) => p.url === r.url) && r.content) pages.push({ site: siteOf(hostOf(r.url)), url: r.url, text: String(r.content).slice(0, 800) });
   }
   const pageSites = [...new Set(pages.map((p) => p.site))];
-  const links = pages.slice(0, 3).map((p) => `• <a href="${escapeHtml(p.url)}">${escapeHtml(p.site)}</a>`).join("\n");
+  const links = pages.filter((p) => safeHref(p.url)).slice(0, 3).map((p) => `• <a href="${escapeHtml(p.url)}">${escapeHtml(p.site)}</a>`).join("\n");
 
   // 2) 抽取候选型号、评分、优缺点（只依据资料）
   const cands = cleanCandidates(await geminiCandidates(env, spec.name, pages));
