@@ -2,7 +2,7 @@
 
 个人自用的法国折扣监控系统。运行完全依赖免费层，不能引入任何需要信用卡的服务。和用户交流用中文。
 
-- 每日推送：`radar/`（Python 3.12），由 `.github/workflows/daily.yml` 定时运行。cron 按 UTC 写，程序按巴黎时间只放行 7 点和 19 点两个时段。
+- 每日推送：`radar/`（Python 3.12），由 `.github/workflows/daily.yml` 定时运行。cron 按 UTC 写（每小时一次），程序按巴黎时间只放行 `config.SLOTS` 里的时段（当前为 8–23 点每小时）。
 - Telegram 机器人：`worker/`（Cloudflare Worker，JS），由 `deploy-worker.yml` 部署。
 - 数据库：Neon Postgres，表结构在 `schema.sql`（必须能重复执行）。
 - 价格曲线网页：`dashboard/app.py`（Streamlit）。
