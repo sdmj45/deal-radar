@@ -1,4 +1,36 @@
-id,query,credits,created_at
-1,iphone,1,2026-11-22 21:00:57.940224+00
-2,iphone 17,1,2026-11-22 21:01:19.018832+00
-3,iphone 17 promo,1,2026-11-22 21:01:35.699927+00
+id,query,credits,created_at,source
+1,iphone,1,2026-11-22 21:00:57.940224+00,tavily
+2,iphone 17,1,2026-11-22 21:01:19.018832+00,tavily
+3,iphone 17 promo,1,2026-11-22 21:01:35.699927+00,tavily
+4,Delonghi machine a cafe promo black friday,1,2026-11-22 21:45:52.652534+00,tavily
+5,ecran 24 pouces ergonomique bureau dealabs,1,2026-11-23 14:17:22.572055+00,tavily
+6,dell p24 u24 thinkvision 24 dealabs,1,2026-11-23 14:18:56.405166+00,tavily
+7,webscan:2,1,2026-11-27 16:58:38.744557+00,tavily
+8,webscan:2,1,2026-11-28 07:21:42.369209+00,tavily
+9,ecran pc 24 pouces,1,2026-11-28 10:41:47.627988+00,tavily
+10,meilleur ecran pc 24 pouces test comparatif 2026,1,2026-11-28 11:06:32.336745+00,tavily
+11,AOC 24B3HM prix,1,2026-11-28 11:06:35.769632+00,tavily
+12,MSI Pro MP242L prix,1,2026-11-28 11:06:35.929805+00,tavily
+13,AOC 24G4X prix,1,2026-11-28 11:06:36.166815+00,tavily
+14,LG 24MR400-B prix,1,2026-11-28 11:06:36.252531+00,tavily
+15,ViewSonic XG2431 prix,1,2026-11-28 11:06:36.299249+00,tavily
+16,webscan:6,1,2026-11-28 11:22:02.832109+00,tavily
+17,meilleur ecran pc 24 pouces reglable en hauteur bureautique test comparatif 2026,1,2026-11-28 15:52:45.878861+00,tavily
+18,Eizo CG2400S prix,1,2026-11-28 15:52:49.344431+00,tavily
+19,MSI MP242L Pro prix,1,2026-11-28 15:52:49.349942+00,tavily
+20,Asus PA248QV prix,1,2026-11-28 15:52:49.397168+00,tavily
+21,Dell P2425H prix,1,2026-11-28 15:52:49.964682+00,tavily
+22,Lenovo ThinkVision P25i-30 63F4MAT1EU prix,1,2026-11-28 15:52:50.26608+00,tavily
+23,meilleur montre homme automatique mecanique de marque test comparatif 2026,1,2026-11-28 15:54:53.355568+00,tavily
+24,Tissot Le Locle Powermatic 80 cuir prix,1,2026-11-28 15:54:56.865825+00,tavily
+25,Tissot Gentleman Powermatic 80 38 mm prix,1,2026-11-28 15:54:57.141049+00,tavily
+26,Tissot PR 516 Powermatic 80 prix,1,2026-11-28 15:54:57.167524+00,tavily
+27,Seiko Prospex Alpinist prix,1,2026-11-28 15:54:57.242777+00,tavily
+28,Seiko Prospex King Samurai PADI prix,1,2026-11-28 15:54:58.925698+00,tavily
+29,meilleur chocolat test comparatif 2026,1,2026-11-28 15:55:50.736924+00,tavily
+30,Lindt Excellence 70 % prix,1,2026-11-28 15:55:54.387143+00,tavily
+31,Artisans du Monde 58 % prix,1,2026-11-28 15:55:54.528904+00,tavily
+32,Callebaut Chocolat Noir 1 kg prix,1,2026-11-28 15:55:54.648271+00,tavily
+33,Alter Eco 70 % Équateur prix,1,2026-11-28 15:55:54.661997+00,tavily
+34,Ethiquable Pérou 70 % prix,1,2026-11-28 15:55:55.185669+00,tavily
+35,webscan:2,1,2026-11-28 19:22:28.375532+00,tavily
