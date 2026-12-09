@@ -1,12 +1,11 @@
 name: 每日折扣推送
 
 on:
-  # 【已暂停定时推送】重新开启：取消下面 schedule 和 cron 两行的注释即可。
-  # schedule:
+  schedule:
     # GitHub 只认 UTC。巴黎冬令时 7:17/19:17 = UTC 6:17/18:17，夏令时 = UTC 5:17/17:17。
     # 每天排 4 次，程序会按巴黎时间只放行 7 点和 19 点那两次（其余几秒内退出）。
     # 选 17 分而不是整点，避开 GitHub 整点高峰造成的延迟。
-    # - cron: "17 6-22 * * *"
+    - cron: "17 6-22 * * *"
   workflow_dispatch:
     inputs:
       force:
